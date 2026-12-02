@@ -17,8 +17,13 @@ export const CATALOG_SEEDED_KEY = 'catalog_seeded';
 
 export const DEFAULT_ADMIN_PASSWORD = 'admin123';
 
+// Vercel sets VERCEL=1 on every deployment (production and preview).
+export function isServerless() {
+  return Boolean(process.env.VERCEL);
+}
+
 export function isProduction() {
-  return process.env.NODE_ENV === 'production';
+  return process.env.NODE_ENV === 'production' || isServerless();
 }
 
 // First admin password: set ADMIN_INITIAL_PASSWORD in .env before the first run.

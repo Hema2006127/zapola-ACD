@@ -1,4 +1,4 @@
-import { isProduction } from './config.js';
+import { isProduction, isServerless } from './config.js';
 
 let storeInstance = null;
 
@@ -47,6 +47,11 @@ export async function getStore() {
       }
       console.log('[DB] Falling back to local SQLite preview mode (development only).');
     }
+  } else if (isServerless()) {
+    // No writable disk on Vercel, so the local SQLite preview mode can't work there.
+    throw new Error(
+      'SUPABASE_URL و SUPABASE_SERVICE_ROLE_KEY غير مضافين في إعدادات Vercel (Settings → Environment Variables)'
+    );
   } else if (hasSupabaseUrl) {
     console.log(
       '[DB] SUPABASE_URL is set, waiting for SUPABASE_SERVICE_ROLE_KEY (Secret key) in .env + supabase/schema.sql — running in local SQLite preview mode for now.'

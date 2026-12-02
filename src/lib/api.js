@@ -17,7 +17,14 @@ export async function apiRequest(url, options = {}) {
   const data = contentType.includes('application/json') ? await res.json() : null;
 
   if (!res.ok) {
-    const err = new Error(data?.error || 'حدث خطأ غير متوقع');
+    // Non-JSON failure = the API itself wasn't reached (e.g. not deployed / gateway error)
+    const fallback =
+      res.status === 404 && !data
+        ? 'تعذر الاتصال بالخادم (API غير متاح)'
+        : res.status === 413
+        ? 'حجم الملف أكبر من المسموح'
+        : `حدث خطأ غير متوقع (${res.status})`;
+    const err = new Error(data?.error || fallback);
     err.status = res.status;
     throw err;
   }

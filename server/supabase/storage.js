@@ -31,6 +31,30 @@ export function createStorageQueries({ supabase, bucket, coversBucket }) {
       return Buffer.from(await data.arrayBuffer());
     },
 
+    // Direct browser → Storage upload (bypasses the serverless 4.5 MB body limit).
+    async createPdfUploadUrl() {
+      const filename = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}.pdf`;
+      const { data, error } = await supabase.storage.from(bucket).createSignedUploadUrl(filename);
+      if (error) throw new Error(`[Supabase createPdfUploadUrl] ${error.message}`);
+      return { filename, uploadUrl: data.signedUrl };
+    },
+
+    // Confirms an uploaded file really exists and returns its size / type.
+    async getPdfFileInfo(filename) {
+      const { data, error } = await supabase.storage.from(bucket).list('', { search: filename, limit: 5 });
+      if (error) throw new Error(`[Supabase getPdfFileInfo] ${error.message}`);
+      const file = (data || []).find((f) => f.name === filename);
+      return file ? { size: Number(file.metadata?.size || 0), mimetype: file.metadata?.mimetype || '' } : null;
+    },
+
+    // Short-lived link handed only to users who passed the access check; the browser
+    // downloads the PDF from Storage directly (no 4.5 MB response limit, no server bandwidth).
+    async getPdfAccessUrl(filename) {
+      const { data, error } = await supabase.storage.from(bucket).createSignedUrl(filename, 120);
+      if (error) throw new Error(`[Supabase getPdfAccessUrl] ${error.message}`);
+      return data.signedUrl;
+    },
+
     async removePdfFiles(filenames) {
       const paths = filenames.filter(Boolean);
       if (paths.length > 0) await supabase.storage.from(bucket).remove(paths);

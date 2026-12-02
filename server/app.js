@@ -1,0 +1,730 @@
+// The Express API (all /api routes). Used by:
+//   server/index.js — local / VPS / Render: also serves the built frontend and listens on a port
+//   api/index.js    — Vercel serverless function
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import express from 'express';
+import cookieParser from 'cookie-parser';
+import bcrypt from 'bcryptjs';
+import multer from 'multer';
+import { AUTH_COOKIE_NAME, attachUser, authCookieOptions, requireAdmin, requireAuth, signAuthToken } from './auth.js';
+import { extractYouTubeId, parseGoogleDriveUrl, sanitizeText } from './utils.js';
+import { DEFAULT_ADMIN_PASSWORD, MIN_PASSWORD_LENGTH } from './config.js';
+import { createRateLimiter } from './rateLimit.js';
+
+// Brute-force protection: failed logins are counted per IP and per username.
+const loginIpLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 20 });
+const loginUserLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 8 });
+// Spam protection for the public "اطلب من المعلم" form.
+const requestFormLimiter = createRateLimiter({ windowMs: 10 * 60 * 1000, max: 5 });
+
+// Analytics must never break the main feature (login, viewing, downloading):
+// if tracking fails (e.g. the Supabase analytics SQL hasn't been run yet) just log it once.
+const trackingWarned = new Set();
+async function safeTrack(label, fn) {
+  try {
+    await fn();
+  } catch (err) {
+    if (!trackingWarned.has(label)) {
+      trackingWarned.add(label);
+      console.warn(`[Analytics] ${label} failed: ${err.message} — run supabase/schema.sql to enable student analytics.`);
+    }
+  }
+}
+
+const clampInt = (value, min, max) => Math.min(max, Math.max(min, Math.round(Number(value) || 0)));
+
+function tooManyAttempts(res, limiter, key) {
+  const minutes = Math.ceil(limiter.retryAfterSeconds(key) / 60);
+  res.setHeader('Retry-After', String(limiter.retryAfterSeconds(key)));
+  return res.status(429).json({ error: `محاولات كثيرة — حاول مرة أخرى بعد ${minutes} دقيقة` });
+}
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const ROOT_DIR = path.resolve(__dirname, '..');
+// Local-mode covers (SQLite). Created lazily by the SQLite store — never at import time,
+// because serverless hosts (Vercel) have a read-only filesystem.
+const COVERS_DIR = path.join(ROOT_DIR, 'data', 'covers');
+
+// Serverless platforms cap request bodies (Vercel: 4.5 MB). Large PDFs therefore go
+// straight from the browser to Supabase Storage via a signed upload URL (see /pdfs/upload-url).
+const MAX_COVER_BYTES = 4 * 1024 * 1024;
+const MAX_PDF_BYTES = 50 * 1024 * 1024;
+
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: MAX_PDF_BYTES }, // local mode only — Supabase uses direct uploads
+  fileFilter: (_req, file, cb) => {
+    const isPdf = file.mimetype === 'application/pdf' || file.originalname.toLowerCase().endsWith('.pdf');
+    if (!isPdf) {
+      return cb(Object.assign(new Error('يُسمح برفع ملفات PDF فقط'), { isUploadValidation: true }));
+    }
+    cb(null, true);
+  },
+});
+
+const uploadCover = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: MAX_COVER_BYTES },
+  fileFilter: (_req, file, cb) => {
+    if (!file.mimetype.startsWith('image/')) {
+      return cb(Object.assign(new Error('يُسمح برفع ملفات الصور فقط'), { isUploadValidation: true }));
+    }
+    cb(null, true);
+  },
+});
+
+const asyncHandler = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
+
+export function createApp(store) {
+  const app = express();
+
+  app.set('trust proxy', 1);
+  app.use(cookieParser());
+  app.use(express.json({ limit: '2mb' }));
+  app.use('/api/covers', express.static(COVERS_DIR));
+  app.use(attachUser(store));
+
+  // Health & Public Config
+  app.get('/api/health', (_req, res) => {
+    res.json({ ok: true, provider: store.provider });
+  });
+
+  app.get(
+    '/api/public/config',
+    asyncHandler(async (_req, res) => {
+      const settings = await store.getPublicSettings();
+      res.json({ ...settings, provider: store.provider });
+    })
+  );
+
+  // Auth Routes (No self-signup!)
+  app.post(
+    '/api/auth/login',
+    asyncHandler(async (req, res) => {
+      const username = sanitizeText(req.body?.username, 100);
+      const password = String(req.body?.password || '');
+
+      if (!username || !password) {
+        return res.status(400).json({ error: 'يرجى إدخال اسم المستخدم وكلمة المرور' });
+      }
+
+      const ipKey = req.ip;
+      const userKey = username.toLowerCase();
+      if (loginIpLimiter.isLimited(ipKey)) return tooManyAttempts(res, loginIpLimiter, ipKey);
+      if (loginUserLimiter.isLimited(userKey)) return tooManyAttempts(res, loginUserLimiter, userKey);
+
+      const user = await store.findUserByUsername(username);
+      if (!user || !(await bcrypt.compare(password, user.password_hash))) {
+        loginIpLimiter.hit(ipKey);
+        loginUserLimiter.hit(userKey);
+        return res.status(401).json({ error: 'بيانات الدخول غير صحيحة' });
+      }
+      loginUserLimiter.reset(userKey);
+      if (!user.is_active) {
+        return res.status(403).json({ error: 'تم إيقاف هذا الحساب مؤقتاً — تواصل مع المعلم' });
+      }
+
+      if (user.role === 'student') {
+        await safeTrack('recordLogin', () => store.recordLogin(user.id));
+      }
+
+      // Single-device lock: a new student login invalidates the session on any other device
+      let sessionVersion = user.session_version;
+      const singleDeviceLock = (await store.getSetting('single_device_lock', '1')) === '1';
+      if (user.role === 'student' && singleDeviceLock) {
+        sessionVersion = await store.incrementSessionVersion(user.id);
+      }
+
+      const token = await signAuthToken(store, {
+        id: user.id,
+        role: user.role,
+        session_version: sessionVersion,
+      });
+
+      res.cookie(AUTH_COOKIE_NAME, token, authCookieOptions(req));
+
+      res.json({
+        user: {
+          id: user.id,
+          full_name: user.full_name,
+          username: user.username,
+          phone: user.phone,
+          role: user.role,
+        },
+      });
+    })
+  );
+
+  app.post(
+    '/api/auth/logout',
+    asyncHandler(async (req, res) => {
+      // Revoke the token server-side too, so a copied cookie stops working after logout
+      if (req.user) await store.incrementSessionVersion(req.user.id);
+      res.clearCookie(AUTH_COOKIE_NAME, { path: '/' });
+      res.json({ ok: true });
+    })
+  );
+
+  app.get('/api/auth/me', (req, res) => {
+    if (!req.user) return res.json({ user: null });
+    res.json({
+      user: {
+        id: req.user.id,
+        full_name: req.user.full_name,
+        username: req.user.username,
+        phone: req.user.phone,
+        role: req.user.role,
+      },
+    });
+  });
+
+  app.post(
+    '/api/auth/change-password',
+    requireAuth,
+    asyncHandler(async (req, res) => {
+      const currentPassword = String(req.body?.currentPassword || '');
+      const newPassword = String(req.body?.newPassword || '');
+      if (newPassword.length < MIN_PASSWORD_LENGTH) {
+        return res.status(400).json({ error: `كلمة المرور الجديدة يجب أن تكون ${MIN_PASSWORD_LENGTH} أحرف على الأقل` });
+      }
+      const fullUser = await store.findUserByUsername(req.user.username);
+      if (!fullUser || !(await bcrypt.compare(currentPassword, fullUser.password_hash))) {
+        return res.status(400).json({ error: 'كلمة المرور الحالية غير صحيحة' });
+      }
+      const hash = await bcrypt.hash(newPassword, 10);
+      await store.updateUserPassword(req.user.id, hash);
+
+      // Re-issue fresh cookie (all other sessions are now invalid)
+      const freshUser = await store.findUserById(req.user.id);
+      const token = await signAuthToken(store, freshUser);
+      res.cookie(AUTH_COOKIE_NAME, token, authCookieOptions(req));
+      res.json({ ok: true });
+    })
+  );
+
+  // Courses & Protected Content
+  app.get(
+    '/api/courses',
+    asyncHandler(async (req, res) => {
+      const courses = await store.listCoursesWithSummary(req.user);
+      res.json({ courses });
+    })
+  );
+
+  app.get(
+    '/api/courses/:id',
+    asyncHandler(async (req, res) => {
+      const courseId = Number(req.params.id);
+      if (!courseId) return res.status(400).json({ error: 'معرف الكورس غير صالح' });
+      const course = await store.getCourseDetail(courseId, req.user);
+      if (!course) return res.status(404).json({ error: 'الكورس غير موجود' });
+      res.json({ course });
+    })
+  );
+
+  app.post(
+    '/api/lessons/:id/progress',
+    requireAuth,
+    asyncHandler(async (req, res) => {
+      const lessonId = Number(req.params.id);
+      const completed = Boolean(req.body?.completed);
+      const { lesson, hasAccess } = await store.getLessonWithAccess(lessonId, req.user);
+      if (!lesson) return res.status(404).json({ error: 'الدرس غير موجود' });
+      if (!hasAccess) return res.status(403).json({ error: 'غير مصرح لك بالوصول لهذا الكورس' });
+      await store.toggleLessonProgress(req.user.id, lessonId, completed);
+      res.json({ ok: true, completed });
+    })
+  );
+
+  // Student viewing activity (sent by the video player / PDF viewer every ~20s and on close).
+  // Only students are tracked — the teacher previewing lessons doesn't skew the numbers.
+  app.post(
+    '/api/lessons/:id/activity',
+    requireAuth,
+    asyncHandler(async (req, res) => {
+      if (req.user.role !== 'student') return res.json({ ok: true, tracked: false });
+      const lessonId = Number(req.params.id);
+      const { lesson, hasAccess } = await store.getLessonWithAccess(lessonId, req.user);
+      if (!lesson) return res.status(404).json({ error: 'الدرس غير موجود' });
+      if (!hasAccess) return res.status(403).json({ error: 'غير مصرح لك بالوصول لهذا الكورس' });
+
+      await safeTrack('trackLessonActivity', () =>
+        store.trackLessonActivity({
+          userId: req.user.id,
+          lessonId,
+          courseId: lesson.course_id,
+          opens: req.body?.opened ? 1 : 0,
+          seconds: clampInt(req.body?.seconds, 0, 120), // capped per report so stats can't be inflated
+          duration: clampInt(req.body?.duration, 0, 24 * 3600),
+          position: clampInt(req.body?.position, 0, 24 * 3600),
+        })
+      );
+      res.json({ ok: true, tracked: true });
+    })
+  );
+
+  // PDF access: checks the subscription, then returns where the browser should fetch the file from.
+  //   Supabase → a signed Storage link valid for 2 minutes (works on Vercel for any file size)
+  //   SQLite   → the /stream route below
+  // ?download=1 counts a download in the student's stats.
+  app.get(
+    '/api/pdfs/:lessonId/access',
+    requireAuth,
+    asyncHandler(async (req, res) => {
+      const lessonId = Number(req.params.lessonId);
+      const { lesson, hasAccess } = await store.getLessonWithAccess(lessonId, req.user);
+      if (!lesson || lesson.type !== 'pdf') return res.status(404).json({ error: 'ملف PDF غير موجود' });
+      if (!hasAccess) return res.status(403).json({ error: 'هذا الملف محمي — اطلب الاشتراك من المعلم' });
+
+      if (req.query.download === '1' && req.user.role === 'student') {
+        await safeTrack('trackDownload', () =>
+          store.trackLessonActivity({ userId: req.user.id, lessonId, courseId: lesson.course_id, downloads: 1 })
+        );
+      }
+      const url = (await store.getPdfAccessUrl(lesson.pdf_filename)) || `/api/pdfs/${lessonId}/stream`;
+      res.setHeader('Cache-Control', 'private, no-store');
+      res.json({ url, filename: lesson.pdf_original_name || `${lesson.title || 'lesson'}.pdf` });
+    })
+  );
+
+  // Protected PDF Streaming (local mode; on Supabase the browser uses the signed link from /access)
+  app.get(
+    '/api/pdfs/:lessonId/stream',
+    requireAuth,
+    asyncHandler(async (req, res) => {
+      const lessonId = Number(req.params.lessonId);
+      const { lesson, hasAccess } = await store.getLessonWithAccess(lessonId, req.user);
+      if (!lesson || lesson.type !== 'pdf') {
+        return res.status(404).json({ error: 'ملف PDF غير موجود' });
+      }
+      if (!hasAccess) {
+        return res.status(403).json({ error: 'هذا الملف محمي — اطلب الاشتراك من المعلم' });
+      }
+      const buffer = await store.getPdfBuffer(lesson.pdf_filename);
+      if (!buffer) {
+        return res.status(404).json({ error: 'تعذر العثور على الملف في المخزن' });
+      }
+
+      // ?download=1 → served as an attachment (downloads are counted in /access, not here)
+      const isDownload = req.query.download === '1';
+      const fileName = lesson.pdf_original_name || `${lesson.title || 'lesson'}.pdf`;
+      const asciiName = fileName.replace(/[^\x20-\x7E]/g, '_').replace(/["\\]/g, '_');
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader(
+        'Content-Disposition',
+        `${isDownload ? 'attachment' : 'inline'}; filename="${asciiName}"; filename*=UTF-8''${encodeURIComponent(fileName)}`
+      );
+      res.setHeader('Cache-Control', 'private, no-store');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.send(buffer);
+    })
+  );
+
+  // Public "اطلب من المعلم" Request Submission
+  app.post(
+    '/api/requests',
+    asyncHandler(async (req, res) => {
+      const student_name = sanitizeText(req.body?.student_name, 120);
+      const phone = sanitizeText(req.body?.phone, 40);
+      const course_id = req.body?.course_id ? Number(req.body.course_id) : null;
+      const message = sanitizeText(req.body?.message, 600);
+
+      if (!student_name || !phone) {
+        return res.status(400).json({ error: 'يرجى كتابة الاسم ورقم الهاتف / الواتساب' });
+      }
+      if (requestFormLimiter.isLimited(req.ip)) return tooManyAttempts(res, requestFormLimiter, req.ip);
+      requestFormLimiter.hit(req.ip);
+
+      const created = await store.createRequest({ student_name, phone, course_id, message });
+      res.status(201).json({ request: created });
+    })
+  );
+
+  // ==================== ADMIN ENDPOINTS ====================
+  app.get(
+    '/api/admin/overview',
+    requireAdmin,
+    asyncHandler(async (req, res) => {
+      const stats = await store.getAdminStats();
+      const admin = await store.findUserByUsername(req.user.username);
+      stats.default_admin_password = Boolean(admin && (await bcrypt.compare(DEFAULT_ADMIN_PASSWORD, admin.password_hash)));
+      res.json({ stats });
+    })
+  );
+
+  app.post(
+    '/api/admin/courses/upload-cover',
+    requireAdmin,
+    uploadCover.single('image'),
+    asyncHandler(async (req, res) => {
+      if (!req.file) return res.status(400).json({ error: 'يرجى اختيار صورة' });
+      const ext = path.extname(req.file.originalname).toLowerCase() || '.jpg';
+      const safeExt = ['.png', '.jpg', '.jpeg', '.webp'].includes(ext) ? ext : '.jpg';
+      const filename = `cover-${Date.now()}-${Math.random().toString(36).slice(2, 8)}${safeExt}`;
+      // Supabase: public storage bucket (survives redeploys). SQLite: local data/covers.
+      const url = await store.saveCoverImage(req.file.buffer, filename, req.file.mimetype);
+      res.status(201).json({ url });
+    })
+  );
+
+  app.post(
+    '/api/admin/courses',
+    requireAdmin,
+    asyncHandler(async (req, res) => {
+      const title = sanitizeText(req.body?.title, 160);
+      if (!title) return res.status(400).json({ error: 'عنوان الكورس مطلوب' });
+
+      const course = await store.createCourse({
+        title,
+        subtitle: sanitizeText(req.body?.subtitle, 220),
+        description: sanitizeText(req.body?.description, 2000),
+        category: sanitizeText(req.body?.category, 80) || 'عام',
+        instructor: sanitizeText(req.body?.instructor, 100) || 'أ. زعبوله',
+        cover_theme: ['navy', 'emerald', 'burgundy', 'bronze'].includes(req.body?.cover_theme) ? req.body.cover_theme : 'navy',
+        cover_image: sanitizeText(req.body?.cover_image, 400),
+        price_label: sanitizeText(req.body?.price_label, 80) || 'اطلب من المعلم',
+        is_published: req.body?.is_published !== false,
+      });
+      res.status(201).json({ course });
+    })
+  );
+
+  app.put(
+    '/api/admin/courses/:id',
+    requireAdmin,
+    asyncHandler(async (req, res) => {
+      const courseId = Number(req.params.id);
+      const title = sanitizeText(req.body?.title, 160);
+      if (!title) return res.status(400).json({ error: 'عنوان الكورس مطلوب' });
+
+      const course = await store.updateCourse(courseId, {
+        title,
+        subtitle: sanitizeText(req.body?.subtitle, 220),
+        description: sanitizeText(req.body?.description, 2000),
+        category: sanitizeText(req.body?.category, 80) || 'عام',
+        instructor: sanitizeText(req.body?.instructor, 100) || 'أ. زعبوله',
+        cover_theme: ['navy', 'emerald', 'burgundy', 'bronze'].includes(req.body?.cover_theme) ? req.body.cover_theme : 'navy',
+        cover_image: sanitizeText(req.body?.cover_image, 400),
+        price_label: sanitizeText(req.body?.price_label, 80) || 'اطلب من المعلم',
+        is_published: req.body?.is_published !== false,
+      });
+      res.json({ course });
+    })
+  );
+
+  app.delete(
+    '/api/admin/courses/:id',
+    requireAdmin,
+    asyncHandler(async (req, res) => {
+      await store.deleteCourse(Number(req.params.id));
+      res.json({ ok: true });
+    })
+  );
+
+  app.post(
+    '/api/admin/courses/:id/videos',
+    requireAdmin,
+    asyncHandler(async (req, res) => {
+      const course_id = Number(req.params.id);
+      const title = sanitizeText(req.body?.title, 160);
+      const youtubeUrl = sanitizeText(req.body?.youtube_url, 400);
+      const youtube_id = extractYouTubeId(youtubeUrl);
+
+      if (!title) return res.status(400).json({ error: 'عنوان الفيديو مطلوب' });
+      if (!youtube_id) return res.status(400).json({ error: 'رابط اليوتيوب غير صحيح — يرجى لصق رابط فيديو يوتيوب صالح' });
+
+      const lesson = await store.createLesson({
+        course_id,
+        title,
+        description: sanitizeText(req.body?.description, 1000),
+        type: 'video',
+        youtube_id,
+        duration_label: sanitizeText(req.body?.duration_label, 60) || 'فيديو شرح',
+      });
+      res.status(201).json({ lesson });
+    })
+  );
+
+  // Google Drive lesson: any Drive file (video / PDF / image…), folder, or Google Docs/Sheets/Slides/Forms link
+  app.post(
+    '/api/admin/courses/:id/drive',
+    requireAdmin,
+    asyncHandler(async (req, res) => {
+      const course_id = Number(req.params.id);
+      const title = sanitizeText(req.body?.title, 160);
+      const drive = parseGoogleDriveUrl(sanitizeText(req.body?.drive_url, 600));
+
+      if (!title) return res.status(400).json({ error: 'عنوان الدرس مطلوب' });
+      if (!drive) {
+        return res.status(400).json({ error: 'رابط Google Drive غير صحيح — الصق رابط ملف أو مجلد من درايف أو مستند Google' });
+      }
+
+      const defaultLabel = { file: 'ملف من Google Drive', folder: 'مجلد Google Drive', doc: 'مستند Google' }[drive.kind];
+      try {
+        const lesson = await store.createLesson({
+          course_id,
+          title,
+          description: sanitizeText(req.body?.description, 1000),
+          type: 'drive',
+          drive_url: drive.embedUrl,
+          duration_label: sanitizeText(req.body?.duration_label, 60) || defaultLabel,
+        });
+        res.status(201).json({ lesson });
+      } catch (err) {
+        if (/drive_url|lessons_type_check|check constraint/i.test(err.message)) {
+          return res.status(503).json({ error: 'دروس Google Drive غير مفعّلة بعد — شغّل ملف supabase/schema.sql في Supabase SQL Editor' });
+        }
+        throw err;
+      }
+    })
+  );
+
+  // Large-PDF upload, step 1: get a one-time signed upload link (Supabase).
+  // { direct: false } means local mode — the dashboard then uses the multipart route below.
+  app.post(
+    '/api/admin/courses/:id/pdfs/upload-url',
+    requireAdmin,
+    asyncHandler(async (_req, res) => {
+      const target = await store.createPdfUploadUrl();
+      res.json(target ? { direct: true, ...target } : { direct: false });
+    })
+  );
+
+  // Large-PDF upload, step 2: after the browser PUT the file to Storage, create the lesson.
+  app.post(
+    '/api/admin/courses/:id/pdfs/register',
+    requireAdmin,
+    asyncHandler(async (req, res) => {
+      const course_id = Number(req.params.id);
+      const title = sanitizeText(req.body?.title, 160);
+      const filename = String(req.body?.filename || '');
+      const originalName = sanitizeText(req.body?.original_name, 200) || `${title}.pdf`;
+      if (!title) return res.status(400).json({ error: 'عنوان ملف الـ PDF مطلوب' });
+      if (!/^\d+-[a-z0-9]+\.pdf$/.test(filename)) return res.status(400).json({ error: 'اسم الملف غير صالح' });
+
+      const info = await store.getPdfFileInfo(filename);
+      if (!info) return res.status(400).json({ error: 'لم يكتمل رفع الملف — حاول مرة أخرى' });
+      if (info.mimetype && info.mimetype !== 'application/pdf') {
+        await store.removePdfFiles([filename]);
+        return res.status(400).json({ error: 'يُسمح برفع ملفات PDF فقط' });
+      }
+      if (info.size > MAX_PDF_BYTES) {
+        await store.removePdfFiles([filename]);
+        return res.status(413).json({ error: 'حجم الملف أكبر من الحد المسموح (50 MB)' });
+      }
+
+      const sizeKb = Math.max(1, Math.round(info.size / 1024));
+      const sizeLabel = sizeKb >= 1024 ? `${(sizeKb / 1024).toFixed(1)} MB` : `${sizeKb} KB`;
+      const lesson = await store.createLesson({
+        course_id,
+        title,
+        description: sanitizeText(req.body?.description, 1000),
+        type: 'pdf',
+        duration_label: `PDF • ${sizeLabel}`,
+        pdf_filename: filename,
+        pdf_original_name: originalName,
+        pdf_size: info.size,
+      });
+      res.status(201).json({ lesson });
+    })
+  );
+
+  app.post(
+    '/api/admin/courses/:id/pdfs',
+    requireAdmin,
+    upload.single('file'),
+    asyncHandler(async (req, res) => {
+      const course_id = Number(req.params.id);
+      const title = sanitizeText(req.body?.title, 160);
+      if (!title) return res.status(400).json({ error: 'عنوان ملف الـ PDF مطلوب' });
+      if (!req.file) return res.status(400).json({ error: 'يرجى اختيار ملف PDF للرفع' });
+
+      const originalName = Buffer.from(req.file.originalname, 'latin1').toString('utf8');
+      const saved = await store.savePdfFile(req.file.buffer, originalName);
+      const sizeKb = Math.max(1, Math.round(saved.size / 1024));
+      const sizeLabel = sizeKb >= 1024 ? `${(sizeKb / 1024).toFixed(1)} MB` : `${sizeKb} KB`;
+
+      const lesson = await store.createLesson({
+        course_id,
+        title,
+        description: sanitizeText(req.body?.description, 1000),
+        type: 'pdf',
+        duration_label: `PDF • ${sizeLabel}`,
+        pdf_filename: saved.filename,
+        pdf_original_name: originalName,
+        pdf_size: saved.size,
+      });
+      res.status(201).json({ lesson });
+    })
+  );
+
+  app.delete(
+    '/api/admin/lessons/:id',
+    requireAdmin,
+    asyncHandler(async (req, res) => {
+      await store.deleteLesson(Number(req.params.id));
+      res.json({ ok: true });
+    })
+  );
+
+  // Admin Student Management
+  app.get(
+    '/api/admin/students',
+    requireAdmin,
+    asyncHandler(async (_req, res) => {
+      const students = await store.listStudents();
+      res.json({ students });
+    })
+  );
+
+  app.post(
+    '/api/admin/students',
+    requireAdmin,
+    asyncHandler(async (req, res) => {
+      const full_name = sanitizeText(req.body?.full_name, 120);
+      const username = sanitizeText(req.body?.username, 80).replace(/\s+/g, '');
+      const phone = sanitizeText(req.body?.phone, 40);
+      const password = String(req.body?.password || '');
+      const notes = sanitizeText(req.body?.notes, 500);
+      const course_ids = await store.filterExistingCourseIds(Array.isArray(req.body?.course_ids) ? req.body.course_ids : []);
+
+      if (!full_name || !username || password.length < MIN_PASSWORD_LENGTH) {
+        return res
+          .status(400)
+          .json({ error: `يرجى إدخال اسم الطالب، اسم المستخدم، وكلمة مرور (${MIN_PASSWORD_LENGTH} أحرف على الأقل)` });
+      }
+
+      const existing = await store.findUserByUsername(username);
+      if (existing) {
+        return res.status(409).json({ error: 'اسم المستخدم مسجل بالفعل — اختر اسماً آخر' });
+      }
+
+      const student = await store.createStudent({ full_name, username, phone, password, notes, course_ids });
+      res.status(201).json({ student });
+    })
+  );
+
+  app.put(
+    '/api/admin/students/:id',
+    requireAdmin,
+    asyncHandler(async (req, res) => {
+      const studentId = Number(req.params.id);
+      const full_name = sanitizeText(req.body?.full_name, 120);
+      if (!full_name) return res.status(400).json({ error: 'اسم الطالب مطلوب' });
+
+      const password = req.body?.password ? String(req.body.password) : '';
+      if (password && password.length < MIN_PASSWORD_LENGTH) {
+        return res.status(400).json({ error: `كلمة المرور يجب أن تكون ${MIN_PASSWORD_LENGTH} أحرف على الأقل` });
+      }
+
+      await store.updateStudent(studentId, {
+        full_name,
+        phone: sanitizeText(req.body?.phone, 40),
+        is_active: req.body?.is_active !== false,
+        notes: sanitizeText(req.body?.notes, 500),
+        password: password || undefined,
+        course_ids: Array.isArray(req.body?.course_ids) ? await store.filterExistingCourseIds(req.body.course_ids) : undefined,
+      });
+      res.json({ ok: true });
+    })
+  );
+
+  app.delete(
+    '/api/admin/students/:id',
+    requireAdmin,
+    asyncHandler(async (req, res) => {
+      await store.deleteStudent(Number(req.params.id));
+      res.json({ ok: true });
+    })
+  );
+
+  // Admin Analytics — who logs in / watches the most, and how much of each lesson
+  app.get(
+    '/api/admin/analytics',
+    requireAdmin,
+    asyncHandler(async (_req, res) => {
+      try {
+        res.json(await store.getAnalyticsOverview());
+      } catch (err) {
+        res.status(503).json({ error: 'الإحصائيات غير مفعّلة بعد — شغّل ملف supabase/schema.sql في Supabase SQL Editor', detail: err.message });
+      }
+    })
+  );
+
+  app.get(
+    '/api/admin/analytics/students/:id',
+    requireAdmin,
+    asyncHandler(async (req, res) => {
+      const lessons = await store.getStudentAnalytics(Number(req.params.id));
+      res.json({ lessons });
+    })
+  );
+
+  // Admin Requests ("اطلب من المعلم")
+  app.get(
+    '/api/admin/requests',
+    requireAdmin,
+    asyncHandler(async (_req, res) => {
+      const requests = await store.listRequests();
+      res.json({ requests });
+    })
+  );
+
+  app.patch(
+    '/api/admin/requests/:id',
+    requireAdmin,
+    asyncHandler(async (req, res) => {
+      const status = req.body?.status;
+      if (!['pending', 'approved', 'rejected'].includes(status)) {
+        return res.status(400).json({ error: 'حالة الطلب غير صالحة' });
+      }
+      await store.updateRequestStatus(Number(req.params.id), status);
+      res.json({ ok: true });
+    })
+  );
+
+  app.delete(
+    '/api/admin/requests/:id',
+    requireAdmin,
+    asyncHandler(async (req, res) => {
+      await store.deleteRequest(Number(req.params.id));
+      res.json({ ok: true });
+    })
+  );
+
+  // Admin Settings
+  app.put(
+    '/api/admin/settings',
+    requireAdmin,
+    asyncHandler(async (req, res) => {
+      await store.updateSettings({
+        platform_name: sanitizeText(req.body?.platform_name, 80) || 'زعبوله',
+        teacher_name: sanitizeText(req.body?.teacher_name, 80) || 'أ. زعبوله',
+        teacher_whatsapp: sanitizeText(req.body?.teacher_whatsapp, 40),
+        teacher_phone: sanitizeText(req.body?.teacher_phone, 40),
+        request_banner_text: sanitizeText(req.body?.request_banner_text, 400),
+        single_device_lock: req.body?.single_device_lock === false || req.body?.single_device_lock === '0' ? '0' : '1',
+      });
+      const settings = await store.getPublicSettings();
+      res.json({ settings });
+    })
+  );
+
+  // Error handler
+  app.use((err, _req, res, _next) => {
+    // Upload validation errors (wrong file type / too large) are client errors, not server crashes
+    if (err instanceof multer.MulterError) {
+      const msg = err.code === 'LIMIT_FILE_SIZE' ? 'حجم الملف أكبر من الحد المسموح' : err.message;
+      return res.status(err.code === 'LIMIT_FILE_SIZE' ? 413 : 400).json({ error: msg });
+    }
+    if (err.isUploadValidation) {
+      return res.status(400).json({ error: err.message });
+    }
+    console.error('[API Error]', err);
+    res.status(err.status || 500).json({ error: err.message || 'حدث خطأ في الخادم' });
+  });
+
+  return app;
+}

@@ -10,7 +10,8 @@
   "scripts": {
     "dev": "concurrently -n API,WEB -c cyan,gold \"node server/index.js\" \"vite\"",
     "build": "vite build",
-    "start": "node server/index.js --prod"
+    "start": "node server/index.js --prod",
+    "reset-admin": "node server/scripts/reset-admin-password.js"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.120.0",

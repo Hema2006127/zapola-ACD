@@ -339,6 +339,15 @@ export function createSqliteStore() {
       return list.filter((id) => exists.get(id));
     },
 
+    // Local mode streams PDFs through the server, so no signed links / direct uploads.
+    async createPdfUploadUrl() {
+      return null;
+    },
+
+    async getPdfAccessUrl() {
+      return null;
+    },
+
     async saveCoverImage(buffer, filename) {
       fs.mkdirSync(COVERS_STORAGE_DIR, { recursive: true });
       fs.writeFileSync(path.join(COVERS_STORAGE_DIR, path.basename(filename)), buffer);

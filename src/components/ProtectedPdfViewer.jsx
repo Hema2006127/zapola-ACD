@@ -3,6 +3,7 @@ import * as pdfjsLib from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { ChevronRight, ChevronLeft, ZoomIn, ZoomOut, Loader2, FileText, Download, Maximize2 } from 'lucide-react';
 import { useLessonTracker } from '../lib/useLessonTracker';
+import { apiRequest } from '../lib/api';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
@@ -11,6 +12,20 @@ const VIEWPORT_PADDING = 18;
 const MAX_CANVAS_PIXELS = 16_000_000;
 const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 3;
+
+// Asks the server for access (subscription check), then fetches the file from where it points:
+// a short-lived Supabase Storage link in production, or the local /stream route.
+async function getPdfAccess(lessonId, download = false) {
+  const access = await apiRequest(`/api/pdfs/${lessonId}/access${download ? '?download=1' : ''}`);
+  const res = await fetch(access.url);
+  if (!res.ok) throw new Error('تعذر تحميل ملف الـ PDF');
+  return { res, filename: access.filename };
+}
+
+async function fetchPdfBytes(lessonId) {
+  const { res } = await getPdfAccess(lessonId);
+  return res.arrayBuffer();
+}
 
 export default function ProtectedPdfViewer({ lessonId, title }) {
   const canvasRef = useRef(null);
@@ -39,9 +54,7 @@ export default function ProtectedPdfViewer({ lessonId, title }) {
       setZoom(1);
 
       try {
-        const res = await fetch(`/api/pdfs/${lessonId}/stream`, { credentials: 'include' });
-        if (!res.ok) throw new Error('تعذر تحميل ملف الـ PDF');
-        const buf = await res.arrayBuffer();
+        const buf = await fetchPdfBytes(lessonId);
         loadedDoc = await pdfjsLib.getDocument({ data: new Uint8Array(buf) }).promise;
         if (cancelled) {
           loadedDoc.destroy();
@@ -139,6 +152,27 @@ export default function ProtectedPdfViewer({ lessonId, title }) {
     };
   }, [pdfDoc, pageNum, zoom, containerWidth]);
 
+  const [downloading, setDownloading] = useState(false);
+  // Save with the original (Arabic-safe) file name via a blob link
+  const downloadPdf = async () => {
+    setDownloading(true);
+    try {
+      const { res, filename } = await getPdfAccess(lessonId, true);
+      const blobUrl = URL.createObjectURL(await res.blob());
+      const a = document.createElement('a');
+      a.href = blobUrl;
+      a.download = filename.toLowerCase().endsWith('.pdf') ? filename : `${filename}.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 10_000);
+    } catch (err) {
+      setError(err.message || 'تعذر تحميل الملف');
+    } finally {
+      setDownloading(false);
+    }
+  };
+
   const changeZoom = (delta) => setZoom((z) => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Number((z + delta).toFixed(2)))));
 
   return (
@@ -193,15 +227,16 @@ export default function ProtectedPdfViewer({ lessonId, title }) {
 
           <span style={{ width: '1px', height: '18px', background: 'rgba(255,255,255,0.2)', marginInline: '4px' }} />
 
-          <a
-            href={`/api/pdfs/${lessonId}/stream?download=1`}
-            download
-            style={{ ...pdfToolBtn, gap: '6px', padding: '5px 10px', textDecoration: 'none', background: '#c4963a', fontWeight: 700, fontSize: '0.8rem' }}
+          <button
+            type="button"
+            onClick={downloadPdf}
+            disabled={downloading}
+            style={{ ...pdfToolBtn, gap: '6px', padding: '5px 10px', background: '#c4963a', fontWeight: 700, fontSize: '0.8rem' }}
             title="تحميل الملف"
           >
-            <Download size={15} />
+            {downloading ? <Loader2 size={15} className="spin-icon" /> : <Download size={15} />}
             <span>تحميل</span>
-          </a>
+          </button>
         </div>
       </div>
 

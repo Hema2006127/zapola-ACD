@@ -186,6 +186,12 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
   const handleCoverUpload = async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    // Hosting platforms reject bigger request bodies before they reach the server
+    if (file.size > 4 * 1024 * 1024) {
+      showToast('حجم صورة الغلاف يجب ألا يزيد عن 4 ميجا — صغّر الصورة وحاول مرة أخرى');
+      e.target.value = '';
+      return;
+    }
     setUploadingCover(true);
     try {
       const fd = new FormData();
@@ -287,15 +293,35 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
     if (!selectedCourseId || !pdfForm.file) return;
     setLessonBusy(true);
     try {
-      const fd = new FormData();
-      fd.append('title', pdfForm.title);
-      fd.append('description', pdfForm.description);
-      fd.append('file', pdfForm.file);
-
-      await apiRequest(`/api/admin/courses/${selectedCourseId}/pdfs`, {
-        method: 'POST',
-        body: fd,
-      });
+      // Supabase: upload straight to Storage with a one-time signed link (no size limit from the
+      // hosting platform — Vercel caps requests at 4.5 MB). Local mode: classic multipart upload.
+      const target = await apiRequest(`/api/admin/courses/${selectedCourseId}/pdfs/upload-url`, { method: 'POST' });
+      if (target.direct) {
+        const put = await fetch(target.uploadUrl, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/pdf' },
+          body: pdfForm.file,
+        });
+        if (!put.ok) throw new Error('فشل رفع الملف إلى التخزين — حاول مرة أخرى');
+        await apiRequest(`/api/admin/courses/${selectedCourseId}/pdfs/register`, {
+          method: 'POST',
+          body: JSON.stringify({
+            title: pdfForm.title,
+            description: pdfForm.description,
+            filename: target.filename,
+            original_name: pdfForm.file.name,
+          }),
+        });
+      } else {
+        const fd = new FormData();
+        fd.append('title', pdfForm.title);
+        fd.append('description', pdfForm.description);
+        fd.append('file', pdfForm.file);
+        await apiRequest(`/api/admin/courses/${selectedCourseId}/pdfs`, {
+          method: 'POST',
+          body: fd,
+        });
+      }
       setPdfForm({ title: '', description: '', file: null });
       const fileInput = document.getElementById('zabola-pdf-upload');
       if (fileInput) fileInput.value = '';
