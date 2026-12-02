@@ -1,0 +1,311 @@
+:root {
+  --bg-ivory: #faf7f2;
+  --bg-ivory-soft: #f3ede2;
+  --surface-card: #ffffff;
+  --navy-deep: #122338;
+  --navy-mid: #1d3552;
+  --emerald-deep: #163f34;
+  --burgundy-deep: #541f2b;
+  --bronze-deep: #5c4022;
+  --gold-accent: #c4963a;
+  --gold-light: #e7cf96;
+  --gold-tint: rgba(196, 150, 58, 0.12);
+  --ink: #1a2129;
+  --muted: #5a6673;
+  --border-warm: #e5dfd3;
+  --shadow-sm: 0 2px 10px rgba(18, 35, 56, 0.05);
+  --shadow-md: 0 10px 30px rgba(18, 35, 56, 0.08);
+  --shadow-lg: 0 22px 50px rgba(18, 35, 56, 0.14);
+  --radius-sm: 10px;
+  --radius-md: 16px;
+  --radius-lg: 24px;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  margin: 0;
+  font-family: 'Cairo', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  background-color: var(--bg-ivory);
+  color: var(--ink);
+  line-height: 1.65;
+  -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
+  background-image:
+    radial-gradient(circle at 85% 8%, rgba(196, 150, 58, 0.08), transparent 36%),
+    radial-gradient(circle at 10% 35%, rgba(18, 35, 56, 0.045), transparent 40%);
+}
+
+.font-classic {
+  font-family: 'Amiri', 'Cairo', serif;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+button,
+input,
+select,
+textarea {
+  font-family: inherit;
+}
+
+/* Container & Layout */
+.container {
+  width: 100%;
+  max-width: 1240px;
+  margin-inline: auto;
+  padding-inline: 1rem;
+}
+
+@media (min-width: 768px) {
+  .container {
+    padding-inline: 1.75rem;
+  }
+}
+
+/* Classic-Modern Ornamental Divider */
+.classic-divider {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  color: var(--gold-accent);
+}
+.classic-divider::before,
+.classic-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--gold-accent), transparent);
+  opacity: 0.45;
+}
+
+/* Buttons */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  padding: 0.68rem 1.25rem;
+  border-radius: 12px;
+  font-weight: 700;
+  font-size: 0.94rem;
+  border: 1px solid transparent;
+  cursor: pointer;
+  transition: transform 0.18s ease, box-shadow 0.2s ease, background-color 0.2s ease, border-color 0.2s ease;
+  white-space: nowrap;
+}
+
+.btn:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.btn-primary {
+  background: linear-gradient(135deg, var(--navy-deep), var(--navy-mid));
+  color: #fff;
+  box-shadow: 0 6px 18px rgba(18, 35, 56, 0.22);
+}
+
+.btn-primary:hover:not(:disabled) {
+  box-shadow: 0 10px 24px rgba(18, 35, 56, 0.3);
+  transform: translateY(-1px);
+}
+
+.btn-gold {
+  background: linear-gradient(135deg, #c99a3e, #ad7f26);
+  color: #fff;
+  box-shadow: 0 6px 18px rgba(196, 150, 58, 0.28);
+}
+
+.btn-gold:hover:not(:disabled) {
+  box-shadow: 0 10px 24px rgba(196, 150, 58, 0.38);
+  transform: translateY(-1px);
+}
+
+.btn-emerald {
+  background: linear-gradient(135deg, #1b5e46, #144735);
+  color: #fff;
+}
+
+.btn-outline {
+  background: var(--surface-card);
+  color: var(--navy-deep);
+  border-color: var(--border-warm);
+}
+
+.btn-outline:hover:not(:disabled) {
+  border-color: var(--gold-accent);
+  background: #fffcf5;
+}
+
+.btn-danger {
+  background: #fef2f2;
+  color: #b91c1c;
+  border-color: #fecaca;
+}
+
+.btn-danger:hover:not(:disabled) {
+  background: #fee2e2;
+}
+
+.btn-sm {
+  padding: 0.45rem 0.85rem;
+  font-size: 0.84rem;
+  border-radius: 10px;
+}
+
+/* Form Controls */
+.field-label {
+  display: block;
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: var(--navy-deep);
+  margin-bottom: 0.35rem;
+}
+
+.input {
+  width: 100%;
+  padding: 0.72rem 0.95rem;
+  border-radius: 12px;
+  border: 1px solid var(--border-warm);
+  background: #fff;
+  color: var(--ink);
+  font-size: 0.95rem;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+  outline: none;
+}
+
+.input:focus {
+  border-color: var(--gold-accent);
+  box-shadow: 0 0 0 3px rgba(196, 150, 58, 0.16);
+}
+
+/* Cards */
+.classic-card {
+  background: var(--surface-card);
+  border: 1px solid var(--border-warm);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-sm);
+}
+
+/* Course Cover Themes */
+.cover-navy {
+  background: linear-gradient(135deg, #102033 0%, #1f3c5c 65%, #2b4e73 100%);
+}
+.cover-emerald {
+  background: linear-gradient(135deg, #113229 0%, #1b4f40 65%, #246854 100%);
+}
+.cover-burgundy {
+  background: linear-gradient(135deg, #421721 0%, #652534 65%, #7f3244 100%);
+}
+.cover-bronze {
+  background: linear-gradient(135deg, #432c14 0%, #684623 65%, #865c30 100%);
+}
+
+/* Protected Surface - Deter selection, context menu, drag */
+.protected-surface {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.protected-surface img,
+.protected-surface canvas {
+  pointer-events: none;
+  -webkit-user-drag: none;
+}
+
+/* Floating Student Watermark */
+@keyframes watermarkPulse {
+  0%, 100% {
+    opacity: 0.3;
+  }
+  50% {
+    opacity: 0.45;
+  }
+}
+
+@keyframes spinIcon {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+.spin-icon {
+  animation: spinIcon 1s linear infinite;
+}
+
+/* Faint text only — readable on any background thanks to the soft shadow, but never hides the lesson */
+.watermark-badge {
+  animation: watermarkPulse 6s ease-in-out infinite;
+  text-shadow: 0 0 3px rgba(0, 0, 0, 0.6);
+}
+
+/* Custom Range Input for Video Seek */
+.seek-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.25);
+  outline: none;
+  cursor: pointer;
+}
+
+.seek-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: var(--gold-accent);
+  border: 2px solid #fff;
+  cursor: pointer;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.4);
+}
+
+.seek-slider::-moz-range-thumb {
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: var(--gold-accent);
+  border: 2px solid #fff;
+  cursor: pointer;
+}
+
+/* Print protection for protected content */
+@media print {
+  .protected-surface {
+    display: none !important;
+  }
+}
+
+/* Custom Scrollbar */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: var(--bg-ivory-soft);
+}
+::-webkit-scrollbar-thumb {
+  background: #cbbfa9;
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #b1a184;
+}

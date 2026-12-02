@@ -1,0 +1,1495 @@
+import React, { useEffect, useState } from 'react';
+import { motion } from 'framer-motion';
+import {
+  BookOpen,
+  Users,
+  Inbox,
+  Settings,
+  Plus,
+  Trash2,
+  Edit3,
+  Video,
+  FileText,
+  Upload,
+  KeyRound,
+  Copy,
+  Check,
+  MessageCircle,
+  ShieldCheck,
+  Database,
+  RefreshCw,
+  Eye,
+  UserPlus,
+  Search,
+  BarChart3,
+  HardDrive,
+} from 'lucide-react';
+import Modal from './Modal';
+import AdminAnalytics from './AdminAnalytics';
+import { apiRequest } from '../lib/api';
+
+function generatePassword(len = 8) {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
+  let out = '';
+  for (let i = 0; i < len; i++) out += chars[Math.floor(Math.random() * chars.length)];
+  return out;
+}
+
+function suggestUsername(name, phone) {
+  const cleanPhone = String(phone || '').replace(/[^0-9]/g, '');
+  if (cleanPhone.length >= 4) return `st${cleanPhone.slice(-6)}`;
+  const slug = String(name || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '')
+    .slice(0, 6);
+  return `${slug || 'student'}${Math.floor(100 + Math.random() * 900)}`;
+}
+
+export default function AdminDashboard({ courses, publicConfig, onCoursesChanged, onConfigChanged, onPreviewCourse }) {
+  const [tab, setTab] = useState('courses');
+  const [stats, setStats] = useState({ students: 0, courses: 0, lessons: 0, pendingRequests: 0, provider: 'sqlite' });
+  const [students, setStudents] = useState([]);
+  const [requests, setRequests] = useState([]);
+  const [toast, setToast] = useState('');
+
+  // Course management state
+  const [courseModalOpen, setCourseModalOpen] = useState(false);
+  const [editingCourse, setEditingCourse] = useState(null);
+  const [courseForm, setCourseForm] = useState({
+    title: '',
+    subtitle: '',
+    description: '',
+    category: 'عام',
+    instructor: 'أ. زعبوله',
+    cover_theme: 'navy',
+    cover_image: '',
+    price_label: 'اطلب من المعلم',
+    is_published: true,
+  });
+  const [uploadingCover, setUploadingCover] = useState(false);
+
+  // Lessons management inside selected course
+  const [selectedCourseId, setSelectedCourseId] = useState(null);
+  const [courseDetail, setCourseDetail] = useState(null);
+  const [videoForm, setVideoForm] = useState({ title: '', youtube_url: '', duration_label: '', description: '' });
+  const [pdfForm, setPdfForm] = useState({ title: '', description: '', file: null });
+  const [driveForm, setDriveForm] = useState({ title: '', drive_url: '', duration_label: '', description: '' });
+  const [lessonBusy, setLessonBusy] = useState(false);
+
+  // Student management state
+  const [studentSearch, setStudentSearch] = useState('');
+  const [studentModalOpen, setStudentModalOpen] = useState(false);
+  const [editingStudent, setEditingStudent] = useState(null);
+  const [studentForm, setStudentForm] = useState({
+    full_name: '',
+    username: '',
+    phone: '',
+    password: '',
+    notes: '',
+    is_active: true,
+    course_ids: [],
+    fromRequestId: null,
+  });
+
+  // Credentials share modal
+  const [shareCreds, setShareCreds] = useState(null);
+  const [copied, setCopied] = useState(false);
+
+  // Settings & Password forms
+  const [settingsForm, setSettingsForm] = useState({ ...publicConfig });
+  const [passForm, setPassForm] = useState({ currentPassword: '', newPassword: '' });
+
+  const showToast = (msg) => {
+    setToast(msg);
+    setTimeout(() => setToast(''), 3500);
+  };
+
+  const loadAdminData = async () => {
+    try {
+      const [ov, st, rq] = await Promise.all([
+        apiRequest('/api/admin/overview'),
+        apiRequest('/api/admin/students'),
+        apiRequest('/api/admin/requests'),
+      ]);
+      setStats(ov.stats);
+      setStudents(st.students);
+      setRequests(rq.requests);
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
+  const loadSelectedCourse = async (cid) => {
+    if (!cid) {
+      setCourseDetail(null);
+      return;
+    }
+    try {
+      const data = await apiRequest(`/api/courses/${cid}`);
+      setCourseDetail(data.course);
+    } catch {
+      setCourseDetail(null);
+    }
+  };
+
+  useEffect(() => {
+    loadAdminData();
+  }, []);
+
+  useEffect(() => {
+    setSettingsForm({ ...publicConfig });
+  }, [publicConfig]);
+
+  useEffect(() => {
+    if (!selectedCourseId && courses.length > 0) {
+      setSelectedCourseId(courses[0].id);
+    }
+  }, [courses, selectedCourseId]);
+
+  useEffect(() => {
+    if (selectedCourseId) loadSelectedCourse(selectedCourseId);
+  }, [selectedCourseId]);
+
+  // Course CRUD
+  const openNewCourse = () => {
+    setEditingCourse(null);
+    setCourseForm({
+      title: '',
+      subtitle: '',
+      description: '',
+      category: 'عام',
+      instructor: publicConfig.teacher_name || 'أ. زعبوله',
+      cover_theme: 'navy',
+      cover_image: '',
+      price_label: 'اطلب من المعلم',
+      is_published: true,
+    });
+    setCourseModalOpen(true);
+  };
+
+  const openEditCourse = (c) => {
+    setEditingCourse(c);
+    setCourseForm({
+      title: c.title,
+      subtitle: c.subtitle || '',
+      description: c.description || '',
+      category: c.category || 'عام',
+      instructor: c.instructor || 'أ. زعبوله',
+      cover_theme: c.cover_theme || 'navy',
+      cover_image: c.cover_image || '',
+      price_label: c.price_label || 'اطلب من المعلم',
+      is_published: Boolean(c.is_published),
+    });
+    setCourseModalOpen(true);
+  };
+
+  const handleCoverUpload = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadingCover(true);
+    try {
+      const fd = new FormData();
+      fd.append('image', file);
+      const res = await apiRequest('/api/admin/courses/upload-cover', { method: 'POST', body: fd });
+      setCourseForm((prev) => ({ ...prev, cover_image: res.url }));
+      showToast('تم رفع صورة الغلاف');
+    } catch (err) {
+      showToast(err.message);
+    } finally {
+      setUploadingCover(false);
+    }
+  };
+
+  const saveCourse = async (e) => {
+    e.preventDefault();
+    try {
+      if (editingCourse) {
+        await apiRequest(`/api/admin/courses/${editingCourse.id}`, {
+          method: 'PUT',
+          body: JSON.stringify(courseForm),
+        });
+        showToast('تم تحديث الكورس بنجاح');
+      } else {
+        const res = await apiRequest('/api/admin/courses', {
+          method: 'POST',
+          body: JSON.stringify(courseForm),
+        });
+        setSelectedCourseId(res.course.id);
+        showToast('تم إنشاء الكورس الجديد بنجاح');
+      }
+      setCourseModalOpen(false);
+      await onCoursesChanged();
+      await loadAdminData();
+      if (selectedCourseId) await loadSelectedCourse(selectedCourseId);
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
+  const deleteCourse = async (cid) => {
+    if (!window.confirm('هل أنت متأكد من حذف هذا الكورس وجميع دروسه وملفاته؟')) return;
+    try {
+      await apiRequest(`/api/admin/courses/${cid}`, { method: 'DELETE' });
+      if (selectedCourseId === cid) setSelectedCourseId(null);
+      await onCoursesChanged();
+      await loadAdminData();
+      showToast('تم حذف الكورس');
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
+  // Lesson Creation
+  const addVideoLesson = async (e) => {
+    e.preventDefault();
+    if (!selectedCourseId) return;
+    setLessonBusy(true);
+    try {
+      await apiRequest(`/api/admin/courses/${selectedCourseId}/videos`, {
+        method: 'POST',
+        body: JSON.stringify(videoForm),
+      });
+      setVideoForm({ title: '', youtube_url: '', duration_label: '', description: '' });
+      await loadSelectedCourse(selectedCourseId);
+      await onCoursesChanged();
+      await loadAdminData();
+      showToast('تمت إضافة فيديو اليوتيوب المحمي بنجاح');
+    } catch (err) {
+      showToast(err.message);
+    } finally {
+      setLessonBusy(false);
+    }
+  };
+
+  const addDriveLesson = async (e) => {
+    e.preventDefault();
+    if (!selectedCourseId) return;
+    setLessonBusy(true);
+    try {
+      await apiRequest(`/api/admin/courses/${selectedCourseId}/drive`, {
+        method: 'POST',
+        body: JSON.stringify(driveForm),
+      });
+      setDriveForm({ title: '', drive_url: '', duration_label: '', description: '' });
+      await loadSelectedCourse(selectedCourseId);
+      await onCoursesChanged();
+      await loadAdminData();
+      showToast('تمت إضافة رابط Google Drive بنجاح');
+    } catch (err) {
+      showToast(err.message);
+    } finally {
+      setLessonBusy(false);
+    }
+  };
+
+  const addPdfLesson = async (e) => {
+    e.preventDefault();
+    if (!selectedCourseId || !pdfForm.file) return;
+    setLessonBusy(true);
+    try {
+      const fd = new FormData();
+      fd.append('title', pdfForm.title);
+      fd.append('description', pdfForm.description);
+      fd.append('file', pdfForm.file);
+
+      await apiRequest(`/api/admin/courses/${selectedCourseId}/pdfs`, {
+        method: 'POST',
+        body: fd,
+      });
+      setPdfForm({ title: '', description: '', file: null });
+      const fileInput = document.getElementById('zabola-pdf-upload');
+      if (fileInput) fileInput.value = '';
+      await loadSelectedCourse(selectedCourseId);
+      await onCoursesChanged();
+      await loadAdminData();
+      showToast('تم رفع ملف الـ PDF المحمي بنجاح');
+    } catch (err) {
+      showToast(err.message);
+    } finally {
+      setLessonBusy(false);
+    }
+  };
+
+  const deleteLesson = async (lessonId) => {
+    if (!window.confirm('حذف هذا الدرس؟')) return;
+    try {
+      await apiRequest(`/api/admin/lessons/${lessonId}`, { method: 'DELETE' });
+      await loadSelectedCourse(selectedCourseId);
+      await onCoursesChanged();
+      await loadAdminData();
+      showToast('تم حذف الدرس');
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
+  // Student CRUD
+  const openCreateStudent = (prefill = null) => {
+    setEditingStudent(null);
+    setStudentForm({
+      full_name: prefill?.student_name || '',
+      username: prefill ? suggestUsername(prefill.student_name, prefill.phone) : '',
+      phone: prefill?.phone || '',
+      password: generatePassword(8),
+      notes: prefill?.message || '',
+      is_active: true,
+      course_ids: prefill?.course_id ? [Number(prefill.course_id)] : courses[0] ? [courses[0].id] : [],
+      fromRequestId: prefill?.id || null,
+    });
+    setStudentModalOpen(true);
+  };
+
+  const openEditStudent = (s) => {
+    setEditingStudent(s);
+    setStudentForm({
+      full_name: s.full_name,
+      username: s.username,
+      phone: s.phone || '',
+      password: '',
+      notes: s.notes || '',
+      is_active: Boolean(s.is_active),
+      course_ids: s.course_ids || [],
+      fromRequestId: null,
+    });
+    setStudentModalOpen(true);
+  };
+
+  const toggleStudentCourse = (cid) => {
+    setStudentForm((prev) => {
+      const exists = prev.course_ids.includes(cid);
+      return {
+        ...prev,
+        course_ids: exists ? prev.course_ids.filter((id) => id !== cid) : [...prev.course_ids, cid],
+      };
+    });
+  };
+
+  const saveStudent = async (e) => {
+    e.preventDefault();
+    try {
+      if (editingStudent) {
+        await apiRequest(`/api/admin/students/${editingStudent.id}`, {
+          method: 'PUT',
+          body: JSON.stringify(studentForm),
+        });
+        if (studentForm.password) {
+          setShareCreds({
+            full_name: studentForm.full_name,
+            username: editingStudent.username,
+            password: studentForm.password,
+            phone: studentForm.phone,
+            courseNames: courses.filter((c) => studentForm.course_ids.includes(c.id)).map((c) => c.title),
+          });
+        }
+        showToast('تم تحديث بيانات الطالب');
+      } else {
+        await apiRequest('/api/admin/students', {
+          method: 'POST',
+          body: JSON.stringify(studentForm),
+        });
+        if (studentForm.fromRequestId) {
+          await apiRequest(`/api/admin/requests/${studentForm.fromRequestId}`, {
+            method: 'PATCH',
+            body: JSON.stringify({ status: 'approved' }),
+          });
+        }
+        setShareCreds({
+          full_name: studentForm.full_name,
+          username: studentForm.username,
+          password: studentForm.password,
+          phone: studentForm.phone,
+          courseNames: courses.filter((c) => studentForm.course_ids.includes(c.id)).map((c) => c.title),
+        });
+        showToast('تم إنشاء حساب الطالب بنجاح — يمكنك إرسال البيانات الآن');
+      }
+      setStudentModalOpen(false);
+      await loadAdminData();
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
+  const deleteStudent = async (sid) => {
+    if (!window.confirm('هل أنت متأكد من حذف حساب هذا الطالب؟')) return;
+    try {
+      await apiRequest(`/api/admin/students/${sid}`, { method: 'DELETE' });
+      await loadAdminData();
+      showToast('تم حذف الطالب');
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
+  const buildCredentialsMessage = (creds) => {
+    const courseList = creds.courseNames?.length ? creds.courseNames.join('، ') : 'المتاحة لك';
+    return [
+      `مرحباً ${creds.full_name} 👋`,
+      `تم تفعيل حسابك في منصة ${publicConfig.platform_name || 'زعبوله'} التعليمية:`,
+      `🔗 رابط المنصة: ${window.location.origin}`,
+      `👤 اسم المستخدم: ${creds.username}`,
+      `🔑 كلمة المرور: ${creds.password}`,
+      `📚 الكورسات المفعلة: ${courseList}`,
+      `⚠️ تنبيه: المحتوى محمي ويظهر اسمك على الفيديو — يُرجى عدم مشاركة بيانات الدخول.`,
+    ].join('\n');
+  };
+
+  const copyCredsMessage = async () => {
+    if (!shareCreds) return;
+    await navigator.clipboard.writeText(buildCredentialsMessage(shareCreds));
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  };
+
+  const updateRequestStatus = async (id, status) => {
+    try {
+      await apiRequest(`/api/admin/requests/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status }),
+      });
+      await loadAdminData();
+      showToast('تم تحديث حالة الطلب');
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
+  const deleteRequest = async (id) => {
+    try {
+      await apiRequest(`/api/admin/requests/${id}`, { method: 'DELETE' });
+      await loadAdminData();
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
+  const saveSettings = async (e) => {
+    e.preventDefault();
+    try {
+      const res = await apiRequest('/api/admin/settings', {
+        method: 'PUT',
+        body: JSON.stringify(settingsForm),
+      });
+      onConfigChanged(res.settings);
+      showToast('تم حفظ إعدادات المنصة');
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
+  const changeAdminPassword = async (e) => {
+    e.preventDefault();
+    try {
+      await apiRequest('/api/auth/change-password', {
+        method: 'POST',
+        body: JSON.stringify(passForm),
+      });
+      setPassForm({ currentPassword: '', newPassword: '' });
+      setStats((prev) => ({ ...prev, default_admin_password: false }));
+      showToast('تم تغيير كلمة مرور الأدمن بنجاح');
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
+  const filteredStudents = students.filter(
+    (s) =>
+      s.full_name.toLowerCase().includes(studentSearch.toLowerCase()) ||
+      s.username.toLowerCase().includes(studentSearch.toLowerCase()) ||
+      (s.phone || '').includes(studentSearch)
+  );
+
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: 12 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.25 }}
+      className="container"
+      style={{ paddingBlock: '1.5rem 4rem' }}
+    >
+      {/* Toast Feedback */}
+      {toast && (
+        <div
+          style={{
+            position: 'fixed',
+            bottom: '22px',
+            left: '22px',
+            zIndex: 1200,
+            background: '#122338',
+            color: '#fff',
+            border: '1px solid #c4963a',
+            padding: '0.75rem 1.2rem',
+            borderRadius: '14px',
+            boxShadow: '0 14px 32px rgba(0,0,0,0.25)',
+            fontWeight: 700,
+            fontSize: '0.9rem',
+          }}
+        >
+          {toast}
+        </div>
+      )}
+
+      {/* Header & DB Status */}
+      <div
+        style={{
+          display: 'flex',
+          flexWrap: 'wrap',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: '12px',
+          marginBottom: '1.35rem',
+        }}
+      >
+        <div>
+          <span style={{ color: 'var(--gold-accent)', fontWeight: 700, fontSize: '0.84rem' }}>لوحة تحكم المعلم</span>
+          <h1 className="font-classic" style={{ margin: 0, fontSize: 'clamp(1.5rem, 3vw, 2.1rem)', color: 'var(--navy-deep)' }}>
+            إدارة منصة {publicConfig.platform_name || 'زعبوله'}
+          </h1>
+        </div>
+
+        <div
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '8px',
+            padding: '0.5rem 0.95rem',
+            borderRadius: '999px',
+            background: stats.provider === 'supabase' ? '#ecfdf5' : '#fffbeb',
+            border: `1px solid ${stats.provider === 'supabase' ? '#bbf7d0' : '#fde68a'}`,
+            color: stats.provider === 'supabase' ? '#166534' : '#92400e',
+            fontSize: '0.82rem',
+            fontWeight: 700,
+          }}
+        >
+          <Database size={15} />
+          <span>{stats.provider === 'supabase' ? 'متصل بقاعدة بيانات Supabase' : 'وضع المعاينة المحلي (جاهز لربط Supabase)'}</span>
+        </div>
+      </div>
+
+      {/* Security warning: admin still on the default password */}
+      {stats.default_admin_password && (
+        <div
+          role="alert"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '0.75rem',
+            flexWrap: 'wrap',
+            padding: '0.85rem 1rem',
+            marginBottom: '1rem',
+            borderRadius: '10px',
+            border: '1px solid #b4232a',
+            background: 'rgba(180, 35, 42, 0.08)',
+            color: '#8a1c22',
+            fontWeight: 600,
+          }}
+        >
+          <span>⚠️ حساب الأدمن ما زال يستخدم كلمة المرور الافتراضية — غيّرها الآن لحماية المنصة.</span>
+          <button type="button" className="btn btn-outline btn-sm" onClick={() => setTab('settings')}>
+            تغيير كلمة المرور
+          </button>
+        </div>
+      )}
+
+      {/* KPI Cards */}
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
+          gap: '0.9rem',
+          marginBottom: '1.4rem',
+        }}
+      >
+        <KpiCard icon={<BookOpen size={20} />} label="إجمالي الكورسات" value={stats.courses} accent="#122338" />
+        <KpiCard icon={<Video size={20} />} label="الدروس والملفات" value={stats.lessons} accent="#163f34" />
+        <KpiCard icon={<Users size={20} />} label="حسابات الطلاب" value={stats.students} accent="#5c4022" />
+        <KpiCard icon={<Inbox size={20} />} label="طلبات معلقة" value={stats.pendingRequests} accent="#c4963a" />
+      </div>
+
+      {/* Navigation Tabs */}
+      <div style={{ display: 'flex', gap: '0.55rem', overflowX: 'auto', paddingBottom: '0.5rem', marginBottom: '1.25rem' }}>
+        <TabButton active={tab === 'courses'} onClick={() => setTab('courses')} icon={<BookOpen size={17} />} label="الكورسات والدروس" />
+        <TabButton active={tab === 'students'} onClick={() => setTab('students')} icon={<Users size={17} />} label="حسابات الطلاب" />
+        <TabButton active={tab === 'analytics'} onClick={() => setTab('analytics')} icon={<BarChart3 size={17} />} label="الإحصائيات والمشاهدات" />
+        <TabButton
+          active={tab === 'requests'}
+          onClick={() => setTab('requests')}
+          icon={<Inbox size={17} />}
+          label={`طلبات المعلم (${stats.pendingRequests})`}
+        />
+        <TabButton active={tab === 'settings'} onClick={() => setTab('settings')} icon={<Settings size={17} />} label="الإعدادات و Supabase" />
+      </div>
+
+      {/* TAB 1: COURSES & LESSONS */}
+      {tab === 'courses' && (
+        <div className="admin-courses-grid">
+          {/* Course List Column */}
+          <div className="classic-card" style={{ padding: '1.15rem', alignSelf: 'start' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.9rem' }}>
+              <h2 className="font-classic" style={{ margin: 0, fontSize: '1.3rem', color: 'var(--navy-deep)' }}>
+                الكورسات
+              </h2>
+              <button type="button" onClick={openNewCourse} className="btn btn-gold btn-sm">
+                <Plus size={16} />
+                <span>كورس جديد</span>
+              </button>
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
+              {courses.map((c) => {
+                const selected = c.id === selectedCourseId;
+                return (
+                  <div
+                    key={c.id}
+                    onClick={() => setSelectedCourseId(c.id)}
+                    style={{
+                      padding: '0.85rem',
+                      borderRadius: '14px',
+                      border: selected ? '1.5px solid var(--gold-accent)' : '1px solid var(--border-warm)',
+                      background: selected ? 'var(--gold-tint)' : '#fff',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px' }}>
+                      <div>
+                        <div style={{ fontWeight: 700, fontSize: '0.95rem', color: 'var(--navy-deep)' }}>{c.title}</div>
+                        <div style={{ fontSize: '0.78rem', color: 'var(--muted)' }}>
+                          {c.video_count} فيديو • {c.pdf_count} PDF{c.drive_count ? ` • ${c.drive_count} درايف` : ''} •{' '}
+                          {c.is_published ? 'منشور' : 'مسودة'}
+                        </div>
+                      </div>
+                      <div style={{ display: 'flex', gap: '4px' }} onClick={(e) => e.stopPropagation()}>
+                        <button type="button" title="معاينة الكورس" onClick={() => onPreviewCourse(c.id)} style={iconBtn}>
+                          <Eye size={15} />
+                        </button>
+                        <button type="button" title="تعديل الكورس" onClick={() => openEditCourse(c)} style={iconBtn}>
+                          <Edit3 size={15} />
+                        </button>
+                        <button type="button" title="حذف الكورس" onClick={() => deleteCourse(c.id)} style={{ ...iconBtn, color: '#b91c1c' }}>
+                          <Trash2 size={15} />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Selected Course Lessons & Uploaders */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+            {!courseDetail ? (
+              <div className="classic-card" style={{ padding: '2rem', textAlign: 'center', color: 'var(--muted)' }}>
+                اختر كورساً من القائمة لإضافة فيديوهات يوتيوب أو ملفات PDF
+              </div>
+            ) : (
+              <>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '1rem' }}>
+                  {/* Add YouTube Video Form */}
+                  <form onSubmit={addVideoLesson} className="classic-card" style={{ padding: '1.15rem', display: 'flex', flexDirection: 'column', gap: '0.7rem' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--navy-deep)', fontWeight: 800 }}>
+                      <Video size={18} color="#c4963a" />
+                      <span>إضافة فيديو من يوتيوب</span>
+                    </div>
+                    <input
+                      type="text"
+                      className="input"
+                      placeholder="عنوان الدرس (مثال: الدرس الثالث)"
+                      value={videoForm.title}
+                      onChange={(e) => setVideoForm({ ...videoForm, title: e.target.value })}
+                      required
+                    />
+                    <input
+                      type="text"
+                      className="input"
+                      placeholder="رابط فيديو اليوتيوب (Watch / Share / Shorts)"
+                      value={videoForm.youtube_url}
+                      onChange={(e) => setVideoForm({ ...videoForm, youtube_url: e.target.value })}
+                      required
+                    />
+                    <input
+                      type="text"
+                      className="input"
+                      placeholder="المدة (اختياري، مثال: 25 دقيقة)"
+                      value={videoForm.duration_label}
+                      onChange={(e) => setVideoForm({ ...videoForm, duration_label: e.target.value })}
+                    />
+                    <input
+                      type="text"
+                      className="input"
+                      placeholder="وصف مختصر (اختياري)"
+                      value={videoForm.description}
+                      onChange={(e) => setVideoForm({ ...videoForm, description: e.target.value })}
+                    />
+                    <button type="submit" disabled={lessonBusy} className="btn btn-primary btn-sm">
+                      <Plus size={16} />
+                      <span>إضافة الفيديو للكورس</span>
+                    </button>
+                  </form>
+
+                  {/* Upload Protected PDF Form */}
+                  <form onSubmit={addPdfLesson} className="classic-card" style={{ padding: '1.15rem', display: 'flex', flexDirection: 'column', gap: '0.7rem' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--navy-deep)', fontWeight: 800 }}>
+                      <Upload size={18} color="#163f34" />
+                      <span>رفع ملف PDF محمي</span>
+                    </div>
+                    <input
+                      type="text"
+                      className="input"
+                      placeholder="عنوان الملزمة أو الملف"
+                      value={pdfForm.title}
+                      onChange={(e) => setPdfForm({ ...pdfForm, title: e.target.value })}
+                      required
+                    />
+                    <input
+                      id="zabola-pdf-upload"
+                      type="file"
+                      accept="application/pdf,.pdf"
+                      className="input"
+                      style={{ padding: '0.5rem' }}
+                      onChange={(e) => setPdfForm({ ...pdfForm, file: e.target.files?.[0] || null })}
+                      required
+                    />
+                    <input
+                      type="text"
+                      className="input"
+                      placeholder="وصف مختصر للملف (اختياري)"
+                      value={pdfForm.description}
+                      onChange={(e) => setPdfForm({ ...pdfForm, description: e.target.value })}
+                    />
+                    <button type="submit" disabled={lessonBusy} className="btn btn-emerald btn-sm">
+                      <Upload size={16} />
+                      <span>رفع وإضافة الـ PDF</span>
+                    </button>
+                  </form>
+
+                  {/* Add Google Drive Link Form */}
+                  <form onSubmit={addDriveLesson} className="classic-card" style={{ padding: '1.15rem', display: 'flex', flexDirection: 'column', gap: '0.7rem' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--navy-deep)', fontWeight: 800 }}>
+                      <HardDrive size={18} color="#166534" />
+                      <span>إضافة رابط Google Drive</span>
+                    </div>
+                    <input
+                      type="text"
+                      className="input"
+                      placeholder="عنوان الدرس"
+                      value={driveForm.title}
+                      onChange={(e) => setDriveForm({ ...driveForm, title: e.target.value })}
+                      required
+                    />
+                    <input
+                      type="url"
+                      className="input"
+                      dir="ltr"
+                      placeholder="https://drive.google.com/file/d/..."
+                      value={driveForm.drive_url}
+                      onChange={(e) => setDriveForm({ ...driveForm, drive_url: e.target.value })}
+                      required
+                    />
+                    <input
+                      type="text"
+                      className="input"
+                      placeholder="المدة أو الوصف المختصر (اختياري)"
+                      value={driveForm.duration_label}
+                      onChange={(e) => setDriveForm({ ...driveForm, duration_label: e.target.value })}
+                    />
+                    <p style={{ margin: 0, fontSize: '0.75rem', color: 'var(--muted)', lineHeight: 1.6 }}>
+                      يقبل: فيديو أو PDF أو أي ملف على درايف، مجلد كامل، أو مستند/عرض/شيت Google.
+                      <br />
+                      مهم: اجعل مشاركة الملف في درايف «أي شخص لديه الرابط» حتى يظهر للطلاب.
+                    </p>
+                    <button type="submit" disabled={lessonBusy} className="btn btn-primary btn-sm">
+                      <Plus size={16} />
+                      <span>إضافة رابط درايف للكورس</span>
+                    </button>
+                  </form>
+                </div>
+
+                {/* Lessons List */}
+                <div className="classic-card" style={{ padding: '1.15rem' }}>
+                  <h3 className="font-classic" style={{ margin: '0 0 0.85rem', fontSize: '1.25rem', color: 'var(--navy-deep)' }}>
+                    دروس: {courseDetail.title} ({courseDetail.lessons?.length || 0})
+                  </h3>
+                  {courseDetail.lessons?.length === 0 ? (
+                    <p style={{ color: 'var(--muted)', margin: 0 }}>لا توجد دروس بعد في هذا الكورس.</p>
+                  ) : (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
+                      {courseDetail.lessons.map((l, idx) => (
+                        <div
+                          key={l.id}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: '10px',
+                            padding: '0.7rem 0.9rem',
+                            borderRadius: '12px',
+                            border: '1px solid var(--border-warm)',
+                            background: '#fffdf9',
+                          }}
+                        >
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
+                            <span style={{ color: 'var(--navy-deep)' }}>
+                              {l.type === 'video' ? (
+                                <Video size={18} />
+                              ) : l.type === 'drive' ? (
+                                <HardDrive size={18} color="#166534" />
+                              ) : (
+                                <FileText size={18} color="#9a6e17" />
+                              )}
+                            </span>
+                            <div style={{ minWidth: 0 }}>
+                              <div style={{ fontWeight: 700, fontSize: '0.92rem', color: 'var(--navy-deep)' }}>
+                                {idx + 1}. {l.title}
+                              </div>
+                              <div style={{ fontSize: '0.78rem', color: 'var(--muted)' }}>
+                                {l.type === 'video' ? (
+                                  `YouTube ID: ${l.youtube_id}`
+                                ) : l.type === 'drive' ? (
+                                  <a href={l.drive_url} target="_blank" rel="noopener noreferrer" style={{ color: 'inherit' }}>
+                                    Google Drive ↗
+                                  </a>
+                                ) : (
+                                  l.pdf_original_name || 'PDF'
+                                )}{' '}
+                                • {l.duration_label}
+                              </div>
+                            </div>
+                          </div>
+                          <button type="button" onClick={() => deleteLesson(l.id)} className="btn btn-danger btn-sm">
+                            <Trash2 size={14} />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* TAB 2: STUDENTS MANAGEMENT */}
+      {/* TAB: ANALYTICS — who logs in / watches the most */}
+      {tab === 'analytics' && <AdminAnalytics />}
+
+      {tab === 'students' && (
+        <div className="classic-card" style={{ padding: '1.25rem' }}>
+          <div
+            style={{
+              display: 'flex',
+              flexWrap: 'wrap',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '12px',
+              marginBottom: '1rem',
+            }}
+          >
+            <div style={{ position: 'relative', flex: '1 1 260px', maxWidth: '380px' }}>
+              <Search size={16} style={{ position: 'absolute', right: '12px', top: '50%', transform: 'translateY(-50%)', color: 'var(--muted)' }} />
+              <input
+                type="text"
+                className="input"
+                style={{ paddingRight: '2.3rem' }}
+                placeholder="ابحث باسم الطالب أو اليوزر أو الهاتف..."
+                value={studentSearch}
+                onChange={(e) => setStudentSearch(e.target.value)}
+              />
+            </div>
+
+            <button type="button" onClick={() => openCreateStudent(null)} className="btn btn-gold">
+              <UserPlus size={17} />
+              <span>إنشاء حساب طالب وباسورد</span>
+            </button>
+          </div>
+
+          {filteredStudents.length === 0 ? (
+            <p style={{ textAlign: 'center', color: 'var(--muted)', padding: '2rem 0' }}>لا يوجد طلاب مطابقون للبحث.</p>
+          ) : (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(290px, 1fr))', gap: '0.9rem' }}>
+              {filteredStudents.map((s) => {
+                const enrolledCourses = courses.filter((c) => s.course_ids.includes(c.id));
+                return (
+                  <div
+                    key={s.id}
+                    style={{
+                      border: '1px solid var(--border-warm)',
+                      borderRadius: '16px',
+                      padding: '1rem',
+                      background: '#fffdf9',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      justifyContent: 'space-between',
+                      gap: '0.75rem',
+                    }}
+                  >
+                    <div>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                        <strong style={{ fontSize: '1rem', color: 'var(--navy-deep)' }}>{s.full_name}</strong>
+                        <span
+                          style={{
+                            fontSize: '0.73rem',
+                            fontWeight: 700,
+                            padding: '2px 9px',
+                            borderRadius: '999px',
+                            background: s.is_active ? '#ecfdf5' : '#fef2f2',
+                            color: s.is_active ? '#166534' : '#b91c1c',
+                          }}
+                        >
+                          {s.is_active ? 'نشط' : 'موقوف'}
+                        </span>
+                      </div>
+                      <div style={{ fontSize: '0.83rem', color: 'var(--muted)', marginTop: '3px' }}>
+                        اسم المستخدم: <strong style={{ color: 'var(--navy-deep)' }}>@{s.username}</strong>
+                        {s.phone ? ` • ${s.phone}` : ''}
+                      </div>
+
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '5px', marginTop: '0.6rem' }}>
+                        {enrolledCourses.length === 0 ? (
+                          <span style={{ fontSize: '0.76rem', color: '#b45309' }}>غير مشترك في أي كورس</span>
+                        ) : (
+                          enrolledCourses.map((c) => (
+                            <span
+                              key={c.id}
+                              style={{
+                                fontSize: '0.73rem',
+                                background: 'var(--gold-tint)',
+                                color: '#7a5410',
+                                padding: '2px 8px',
+                                borderRadius: '8px',
+                                fontWeight: 700,
+                              }}
+                            >
+                              {c.title}
+                            </span>
+                          ))
+                        )}
+                      </div>
+                    </div>
+
+                    <div style={{ display: 'flex', gap: '6px', borderTop: '1px solid var(--border-warm)', paddingTop: '0.65rem' }}>
+                      <button type="button" onClick={() => openEditStudent(s)} className="btn btn-outline btn-sm" style={{ flex: 1 }}>
+                        <Edit3 size={14} />
+                        <span>تعديل / باسورد</span>
+                      </button>
+                      <button type="button" onClick={() => deleteStudent(s.id)} className="btn btn-danger btn-sm">
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB 3: REQUESTS ("اطلب من المعلم") */}
+      {tab === 'requests' && (
+        <div className="classic-card" style={{ padding: '1.25rem' }}>
+          <h2 className="font-classic" style={{ margin: '0 0 1rem', fontSize: '1.35rem', color: 'var(--navy-deep)' }}>
+            طلبات الاشتراك الواردة ("اطلب من المعلم")
+          </h2>
+          {requests.length === 0 ? (
+            <p style={{ color: 'var(--muted)', textAlign: 'center', padding: '2rem 0' }}>لا توجد طلبات حالياً.</p>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+              {requests.map((r) => (
+                <div
+                  key={r.id}
+                  style={{
+                    border: '1px solid var(--border-warm)',
+                    borderRadius: '14px',
+                    padding: '1rem',
+                    background: r.status === 'pending' ? '#fffcf4' : '#fff',
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '12px',
+                  }}
+                >
+                  <div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                      <strong style={{ color: 'var(--navy-deep)', fontSize: '1rem' }}>{r.student_name}</strong>
+                      <span style={{ fontSize: '0.84rem', color: 'var(--muted)' }}>📱 {r.phone}</span>
+                      <span
+                        style={{
+                          fontSize: '0.74rem',
+                          fontWeight: 700,
+                          padding: '2px 9px',
+                          borderRadius: '999px',
+                          background: r.status === 'pending' ? '#fef3c7' : r.status === 'approved' ? '#ecfdf5' : '#fef2f2',
+                          color: r.status === 'pending' ? '#92400e' : r.status === 'approved' ? '#166534' : '#b91c1c',
+                        }}
+                      >
+                        {r.status === 'pending' ? 'قيد الانتظار' : r.status === 'approved' ? 'تم القبول' : 'مرفوض'}
+                      </span>
+                    </div>
+                    {r.course_title && (
+                      <div style={{ fontSize: '0.84rem', color: 'var(--emerald-deep)', fontWeight: 700, marginTop: '3px' }}>
+                        الكورس المطلوب: {r.course_title}
+                      </div>
+                    )}
+                    {r.message && <p style={{ margin: '0.3rem 0 0', fontSize: '0.85rem', color: 'var(--muted)' }}>{r.message}</p>}
+                  </div>
+
+                  <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                    {r.status === 'pending' && (
+                      <button type="button" onClick={() => openCreateStudent(r)} className="btn btn-gold btn-sm">
+                        <UserPlus size={15} />
+                        <span>قبول وإنشاء حساب</span>
+                      </button>
+                    )}
+                    {r.status === 'pending' && (
+                      <button type="button" onClick={() => updateRequestStatus(r.id, 'rejected')} className="btn btn-outline btn-sm">
+                        رفض
+                      </button>
+                    )}
+                    <button type="button" onClick={() => deleteRequest(r.id)} className="btn btn-danger btn-sm">
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB 4: SETTINGS & SUPABASE INFO */}
+      {tab === 'settings' && (
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '1.1rem' }}>
+          <form onSubmit={saveSettings} className="classic-card" style={{ padding: '1.25rem', display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+            <h3 className="font-classic" style={{ margin: 0, fontSize: '1.3rem', color: 'var(--navy-deep)' }}>
+              إعدادات المنصة والتواصل
+            </h3>
+            <div>
+              <label className="field-label">اسم المنصة</label>
+              <input
+                type="text"
+                className="input"
+                value={settingsForm.platform_name || ''}
+                onChange={(e) => setSettingsForm({ ...settingsForm, platform_name: e.target.value })}
+              />
+            </div>
+            <div>
+              <label className="field-label">اسم المعلم</label>
+              <input
+                type="text"
+                className="input"
+                value={settingsForm.teacher_name || ''}
+                onChange={(e) => setSettingsForm({ ...settingsForm, teacher_name: e.target.value })}
+              />
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.7rem' }}>
+              <div>
+                <label className="field-label">رقم واتساب المعلم (بالكود الدولي)</label>
+                <input
+                  type="text"
+                  className="input"
+                  placeholder="201000000000"
+                  value={settingsForm.teacher_whatsapp || ''}
+                  onChange={(e) => setSettingsForm({ ...settingsForm, teacher_whatsapp: e.target.value })}
+                />
+              </div>
+              <div>
+                <label className="field-label">هاتف التواصل</label>
+                <input
+                  type="text"
+                  className="input"
+                  value={settingsForm.teacher_phone || ''}
+                  onChange={(e) => setSettingsForm({ ...settingsForm, teacher_phone: e.target.value })}
+                />
+              </div>
+            </div>
+            <div>
+              <label className="field-label">رسالة نافذة "اطلب من المعلم"</label>
+              <textarea
+                className="input"
+                rows={2}
+                value={settingsForm.request_banner_text || ''}
+                onChange={(e) => setSettingsForm({ ...settingsForm, request_banner_text: e.target.value })}
+              />
+            </div>
+            <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontSize: '0.9rem', fontWeight: 700 }}>
+              <input
+                type="checkbox"
+                checked={settingsForm.single_device_lock !== '0'}
+                onChange={(e) => setSettingsForm({ ...settingsForm, single_device_lock: e.target.checked ? '1' : '0' })}
+              />
+              <span>منع فتح نفس حساب الطالب من أكثر من جهاز في وقت واحد</span>
+            </label>
+            <button type="submit" className="btn btn-primary">
+              حفظ الإعدادات
+            </button>
+          </form>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '1.1rem' }}>
+            <form onSubmit={changeAdminPassword} className="classic-card" style={{ padding: '1.25rem', display: 'flex', flexDirection: 'column', gap: '0.8rem' }}>
+              <h3 className="font-classic" style={{ margin: 0, fontSize: '1.3rem', color: 'var(--navy-deep)' }}>
+                تغيير كلمة مرور الأدمن
+              </h3>
+              <input
+                type="password"
+                className="input"
+                placeholder="كلمة المرور الحالية"
+                value={passForm.currentPassword}
+                onChange={(e) => setPassForm({ ...passForm, currentPassword: e.target.value })}
+                required
+              />
+              <input
+                type="password"
+                className="input"
+                placeholder="كلمة المرور الجديدة (6 أحرف على الأقل)"
+                value={passForm.newPassword}
+                onChange={(e) => setPassForm({ ...passForm, newPassword: e.target.value })}
+                required
+              />
+              <button type="submit" className="btn btn-outline">
+                <KeyRound size={16} />
+                <span>تحديث كلمة المرور</span>
+              </button>
+            </form>
+
+            <div className="classic-card" style={{ padding: '1.25rem', background: '#fffdf9' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 800, color: 'var(--navy-deep)', marginBottom: '0.45rem' }}>
+                <Database size={18} color="#c4963a" />
+                <span>حالة ربط Supabase</span>
+              </div>
+              <p style={{ margin: '0 0 0.6rem', fontSize: '0.86rem', color: 'var(--muted)' }}>
+                الوضع الحالي: <strong>{stats.provider === 'supabase' ? 'متصل بـ Supabase' : 'SQLite محلي للمعاينة'}</strong>
+              </p>
+              <ol style={{ margin: 0, paddingRight: '1.1rem', fontSize: '0.83rem', color: 'var(--muted)', lineHeight: 1.75 }}>
+                <li>أنشئ مشروعاً في Supabase ثم نفّذ ملف <code>supabase/schema.sql</code> في SQL Editor.</li>
+                <li>أضف <code>SUPABASE_URL</code> و <code>SUPABASE_SERVICE_ROLE_KEY</code> في ملف <code>.env</code>.</li>
+                <li>أعد تشغيل السيرفر ليعمل تلقائياً مع قاعدة بيانات وتخزين Supabase المحمي.</li>
+              </ol>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* COURSE MODAL */}
+      <Modal
+        open={courseModalOpen}
+        onClose={() => setCourseModalOpen(false)}
+        title={editingCourse ? 'تعديل الكورس' : 'إضافة كورس جديد'}
+      >
+        <form onSubmit={saveCourse} style={{ display: 'flex', flexDirection: 'column', gap: '0.8rem' }}>
+          <div>
+            <label className="field-label">اسم الكورس</label>
+            <input
+              type="text"
+              className="input"
+              value={courseForm.title}
+              onChange={(e) => setCourseForm({ ...courseForm, title: e.target.value })}
+              required
+            />
+          </div>
+          <div>
+            <label className="field-label">عنوان فرعي مختصر</label>
+            <input
+              type="text"
+              className="input"
+              value={courseForm.subtitle}
+              onChange={(e) => setCourseForm({ ...courseForm, subtitle: e.target.value })}
+            />
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.7rem' }}>
+            <div>
+              <label className="field-label">التصنيف</label>
+              <input
+                type="text"
+                className="input"
+                value={courseForm.category}
+                onChange={(e) => setCourseForm({ ...courseForm, category: e.target.value })}
+              />
+            </div>
+            <div>
+              <label className="field-label">لون الغلاف الكلاسيكي</label>
+              <select
+                className="input"
+                value={courseForm.cover_theme}
+                onChange={(e) => setCourseForm({ ...courseForm, cover_theme: e.target.value })}
+              >
+                <option value="navy">كحلي ملكي</option>
+                <option value="emerald">أخضر زمردي</option>
+                <option value="burgundy">عنابي كلاسيكي</option>
+                <option value="bronze">برونزي دافئ</option>
+              </select>
+            </div>
+          </div>
+          <div>
+            <label className="field-label">صورة غلاف الكورس (اختياري — ارفع صورة أو ضع رابطاً)</label>
+            <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+              <input
+                type="text"
+                className="input"
+                style={{ flex: 1 }}
+                placeholder="/images/courses/dsp.jpg"
+                value={courseForm.cover_image}
+                onChange={(e) => setCourseForm({ ...courseForm, cover_image: e.target.value })}
+              />
+              <label className="btn btn-outline btn-sm" style={{ cursor: 'pointer' }}>
+                <Upload size={15} />
+                <span>{uploadingCover ? 'جاري الرفع...' : 'رفع صورة'}</span>
+                <input type="file" accept="image/*" onChange={handleCoverUpload} style={{ display: 'none' }} />
+              </label>
+            </div>
+          </div>
+          <div>
+            <label className="field-label">وصف الكورس</label>
+            <textarea
+              className="input"
+              rows={3}
+              value={courseForm.description}
+              onChange={(e) => setCourseForm({ ...courseForm, description: e.target.value })}
+            />
+          </div>
+          <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.9rem', fontWeight: 700 }}>
+            <input
+              type="checkbox"
+              checked={courseForm.is_published}
+              onChange={(e) => setCourseForm({ ...courseForm, is_published: e.target.checked })}
+            />
+            <span>نشر الكورس في الواجهة</span>
+          </label>
+          <button type="submit" className="btn btn-primary">
+            {editingCourse ? 'حفظ التعديلات' : 'إنشاء الكورس'}
+          </button>
+        </form>
+      </Modal>
+
+      {/* STUDENT MODAL */}
+      <Modal
+        open={studentModalOpen}
+        onClose={() => setStudentModalOpen(false)}
+        title={editingStudent ? 'تعديل حساب الطالب' : 'إنشاء حساب طالب جديد'}
+        subtitle="أنت فقط من يملك صلاحية إنشاء الحسابات وتحديد الكورسات"
+      >
+        <form onSubmit={saveStudent} style={{ display: 'flex', flexDirection: 'column', gap: '0.8rem' }}>
+          <div>
+            <label className="field-label">اسم الطالب (يظهر كعلامة مائية على الفيديو والـ PDF)</label>
+            <input
+              type="text"
+              className="input"
+              value={studentForm.full_name}
+              onChange={(e) => setStudentForm({ ...studentForm, full_name: e.target.value })}
+              required
+            />
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.7rem' }}>
+            <div>
+              <label className="field-label">اسم المستخدم للدخول</label>
+              <input
+                type="text"
+                className="input"
+                value={studentForm.username}
+                disabled={Boolean(editingStudent)}
+                onChange={(e) => setStudentForm({ ...studentForm, username: e.target.value.replace(/\s+/g, '') })}
+                required
+              />
+            </div>
+            <div>
+              <label className="field-label">رقم الهاتف / الواتساب</label>
+              <input
+                type="tel"
+                className="input"
+                value={studentForm.phone}
+                onChange={(e) => setStudentForm({ ...studentForm, phone: e.target.value })}
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="field-label">
+              {editingStudent ? 'كلمة مرور جديدة (اتركها فارغة للإبقاء على الحالية)' : 'كلمة المرور'}
+            </label>
+            <div style={{ display: 'flex', gap: '8px' }}>
+              <input
+                type="text"
+                className="input"
+                value={studentForm.password}
+                onChange={(e) => setStudentForm({ ...studentForm, password: e.target.value })}
+                required={!editingStudent}
+              />
+              <button
+                type="button"
+                onClick={() => setStudentForm({ ...studentForm, password: generatePassword(8) })}
+                className="btn btn-outline btn-sm"
+                title="توليد كلمة مرور عشوائية"
+              >
+                <RefreshCw size={15} />
+                <span>توليد</span>
+              </button>
+            </div>
+          </div>
+
+          <div>
+            <label className="field-label">الكورسات المفعلة للطالب</label>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', maxHeight: '150px', overflowY: 'auto' }}>
+              {courses.map((c) => (
+                <label
+                  key={c.id}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '8px',
+                    padding: '0.45rem 0.65rem',
+                    borderRadius: '10px',
+                    border: '1px solid var(--border-warm)',
+                    cursor: 'pointer',
+                    fontSize: '0.88rem',
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={studentForm.course_ids.includes(c.id)}
+                    onChange={() => toggleStudentCourse(c.id)}
+                  />
+                  <span>{c.title}</span>
+                </label>
+              ))}
+            </div>
+          </div>
+
+          {editingStudent && (
+            <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.9rem', fontWeight: 700 }}>
+              <input
+                type="checkbox"
+                checked={studentForm.is_active}
+                onChange={(e) => setStudentForm({ ...studentForm, is_active: e.target.checked })}
+              />
+              <span>الحساب نشط (إلغاء التحديد يوقف دخول الطالب فوراً)</span>
+            </label>
+          )}
+
+          <button type="submit" className="btn btn-primary">
+            <ShieldCheck size={17} />
+            <span>{editingStudent ? 'حفظ التعديلات' : 'إنشاء الحساب وتجهيز الإرسال'}</span>
+          </button>
+        </form>
+      </Modal>
+
+      {/* SHARE CREDENTIALS MODAL */}
+      <Modal
+        open={Boolean(shareCreds)}
+        onClose={() => setShareCreds(null)}
+        title="بيانات دخول الطالب جاهزة للإرسال"
+        subtitle="انسخ الرسالة أو أرسلها مباشرة عبر واتساب للطالب"
+      >
+        {shareCreds && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
+            <pre
+              style={{
+                margin: 0,
+                padding: '1rem',
+                borderRadius: '14px',
+                background: 'var(--bg-ivory)',
+                border: '1px solid var(--border-warm)',
+                whiteSpace: 'pre-wrap',
+                fontFamily: 'inherit',
+                fontSize: '0.88rem',
+                lineHeight: 1.75,
+                color: 'var(--navy-deep)',
+              }}
+            >
+              {buildCredentialsMessage(shareCreds)}
+            </pre>
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+              <button type="button" onClick={copyCredsMessage} className="btn btn-primary" style={{ flex: 1 }}>
+                {copied ? <Check size={16} /> : <Copy size={16} />}
+                <span>{copied ? 'تم النسخ!' : 'نسخ الرسالة'}</span>
+              </button>
+              {shareCreds.phone && (
+                <a
+                  href={`https://wa.me/${shareCreds.phone.replace(/[^0-9]/g, '').replace(/^0/, '20')}?text=${encodeURIComponent(
+                    buildCredentialsMessage(shareCreds)
+                  )}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="btn btn-emerald"
+                  style={{ flex: 1 }}
+                >
+                  <MessageCircle size={16} />
+                  <span>إرسال عبر واتساب</span>
+                </a>
+              )}
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      <style>{`
+        .admin-courses-grid {
+          display: grid;
+          grid-template-columns: 1fr;
+          gap: 1.15rem;
+        }
+        @media (min-width: 920px) {
+          .admin-courses-grid {
+            grid-template-columns: minmax(280px, 0.9fr) minmax(0, 1.7fr);
+          }
+        }
+      `}</style>
+    </motion.div>
+  );
+}
+
+function KpiCard({ icon, label, value, accent }) {
+  return (
+    <div className="classic-card" style={{ padding: '1rem 1.15rem', display: 'flex', alignItems: 'center', gap: '12px' }}>
+      <div
+        style={{
+          width: '44px',
+          height: '44px',
+          borderRadius: '12px',
+          background: accent,
+          color: '#fff',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          flexShrink: 0,
+        }}
+      >
+        {icon}
+      </div>
+      <div>
+        <div style={{ fontSize: '0.8rem', color: 'var(--muted)', fontWeight: 600 }}>{label}</div>
+        <div className="font-classic" style={{ fontSize: '1.65rem', fontWeight: 700, color: 'var(--navy-deep)', lineHeight: 1.1 }}>
+          {value}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function TabButton({ active, onClick, icon, label }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`btn btn-sm ${active ? 'btn-primary' : 'btn-outline'}`}
+      style={{ flexShrink: 0 }}
+    >
+      {icon}
+      <span>{label}</span>
+    </button>
+  );
+}
+
+const iconBtn = {
+  background: 'var(--bg-ivory)',
+  border: '1px solid var(--border-warm)',
+  borderRadius: '8px',
+  width: '28px',
+  height: '28px',
+  display: 'inline-flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  cursor: 'pointer',
+  color: 'var(--navy-deep)',
+};
