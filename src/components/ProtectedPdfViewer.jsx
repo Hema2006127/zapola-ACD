@@ -176,7 +176,7 @@ export default function ProtectedPdfViewer({ lessonId, title }) {
   const changeZoom = (delta) => setZoom((z) => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Number((z + delta).toFixed(2)))));
 
   return (
-    <div className="classic-card" style={{ overflow: 'hidden', border: '1px solid rgba(196, 150, 58, 0.35)', background: '#f4f0e8' }}>
+    <div className="classic-card" style={{ overflow: 'hidden', border: '1px solid rgba(196, 150, 58, 0.35)', background: 'var(--reader-bg)' }}>
       {/* Toolbar */}
       <div
         style={{
@@ -262,7 +262,7 @@ export default function ProtectedPdfViewer({ lessonId, title }) {
         )}
 
         {error && (
-          <div style={{ color: '#b91c1c', background: '#fef2f2', padding: '12px 18px', borderRadius: '12px', fontWeight: 700, margin: 'auto' }}>
+          <div style={{ color: 'var(--red-text)', background: 'var(--tint-red)', padding: '12px 18px', borderRadius: '12px', fontWeight: 700, margin: 'auto' }}>
             {error}
           </div>
         )}

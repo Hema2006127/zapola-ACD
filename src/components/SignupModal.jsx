@@ -89,9 +89,9 @@ export default function SignupModal({ open, onClose, onOpenLogin, courses = [] }
         {error && (
           <div
             style={{
-              background: '#fef2f2',
-              border: '1px solid #fecaca',
-              color: '#b91c1c',
+              background: 'var(--tint-red)',
+              border: '1px solid var(--tint-red-border)',
+              color: 'var(--red-text)',
               padding: '0.7rem 0.9rem',
               borderRadius: '12px',
               fontSize: '0.88rem',
@@ -175,8 +175,8 @@ export default function SignupModal({ open, onClose, onOpenLogin, courses = [] }
                       borderRadius: '999px',
                       cursor: 'pointer',
                       border: `1px solid ${on ? '#c4963a' : 'var(--border-warm)'}`,
-                      background: on ? 'var(--gold-tint)' : '#fff',
-                      color: on ? '#7a5410' : 'var(--muted)',
+                      background: on ? 'var(--gold-tint)' : 'var(--surface)',
+                      color: on ? 'var(--gold-text)' : 'var(--muted)',
                     }}
                   >
                     {c.title}

@@ -663,9 +663,9 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
             gap: '8px',
             padding: '0.5rem 0.95rem',
             borderRadius: '999px',
-            background: stats.provider === 'supabase' ? '#ecfdf5' : '#fffbeb',
-            border: `1px solid ${stats.provider === 'supabase' ? '#bbf7d0' : '#fde68a'}`,
-            color: stats.provider === 'supabase' ? '#166534' : '#92400e',
+            background: stats.provider === 'supabase' ? 'var(--tint-green)' : 'var(--tint-amber)',
+            border: `1px solid ${stats.provider === 'supabase' ? 'var(--tint-green-border)' : 'var(--tint-amber-border)'}`,
+            color: stats.provider === 'supabase' ? 'var(--green-text)' : 'var(--amber-text)',
             fontSize: '0.82rem',
             fontWeight: 700,
           }}
@@ -728,9 +728,9 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
             display: 'flex',
             alignItems: 'center',
             gap: '10px',
-            background: '#fffbeb',
-            border: '1px solid #fcd34d',
-            color: '#92400e',
+            background: 'var(--tint-amber)',
+            border: '1px solid var(--tint-amber-border)',
+            color: 'var(--amber-text)',
             borderRadius: '14px',
             padding: '0.8rem 1rem',
             marginBottom: '1rem',
@@ -754,9 +754,9 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
             display: 'flex',
             alignItems: 'center',
             gap: '10px',
-            background: '#eff6ff',
-            border: '1px solid #93c5fd',
-            color: '#1e3a8a',
+            background: 'var(--tint-blue)',
+            border: '1px solid var(--tint-blue-border)',
+            color: 'var(--blue-text)',
             borderRadius: '14px',
             padding: '0.8rem 1rem',
             marginBottom: '1rem',
@@ -810,7 +810,7 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
                       padding: '0.85rem',
                       borderRadius: '14px',
                       border: selected ? '1.5px solid var(--gold-accent)' : '1px solid var(--border-warm)',
-                      background: selected ? 'var(--gold-tint)' : '#fff',
+                      background: selected ? 'var(--gold-tint)' : 'var(--surface)',
                       cursor: 'pointer',
                     }}
                   >
@@ -829,7 +829,7 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
                         <button type="button" title="تعديل الكورس" onClick={() => openEditCourse(c)} style={iconBtn}>
                           <Edit3 size={15} />
                         </button>
-                        <button type="button" title="حذف الكورس" onClick={() => deleteCourse(c.id)} style={{ ...iconBtn, color: '#b91c1c' }}>
+                        <button type="button" title="حذف الكورس" onClick={() => deleteCourse(c.id)} style={{ ...iconBtn, color: 'var(--red-text)' }}>
                           <Trash2 size={15} />
                         </button>
                       </div>
@@ -1025,7 +1025,7 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
                           key={group.key}
                           style={
                             group.section
-                              ? { border: '1px solid rgba(196,150,58,0.45)', borderRadius: '14px', padding: '0.7rem', background: '#fffaf0' }
+                              ? { border: '1px solid rgba(196,150,58,0.45)', borderRadius: '14px', padding: '0.7rem', background: 'var(--surface-cream)' }
                               : undefined
                           }
                         >
@@ -1044,7 +1044,7 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
                               <button type="button" title="تغيير الاسم" style={iconBtn} onClick={() => renameSection(group.section)}>
                                 <Edit3 size={14} />
                               </button>
-                              <button type="button" title="حذف الفولدر" style={{ ...iconBtn, color: '#b91c1c' }} onClick={() => deleteSection(group.section)}>
+                              <button type="button" title="حذف الفولدر" style={{ ...iconBtn, color: 'var(--red-text)' }} onClick={() => deleteSection(group.section)}>
                                 <Trash2 size={14} />
                               </button>
                             </div>
@@ -1072,7 +1072,7 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
                                     padding: '0.65rem 0.85rem',
                                     borderRadius: '12px',
                                     border: '1px solid var(--border-warm)',
-                                    background: '#fff',
+                                    background: 'var(--surface)',
                                   }}
                                 >
                                   <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0, flex: '1 1 220px' }}>
@@ -1150,7 +1150,7 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
       {tab === 'analytics' && <AdminAnalytics />}
 
       {tab === 'students' && accessRequests.length > 0 && (
-        <div className="classic-card" style={{ padding: '1.25rem', marginBottom: '1rem', borderColor: '#93c5fd' }}>
+        <div className="classic-card" style={{ padding: '1.25rem', marginBottom: '1rem', borderColor: 'var(--tint-blue-border)' }}>
           <h3 className="font-classic" style={{ margin: '0 0 0.85rem', fontSize: '1.2rem', color: 'var(--navy-deep)' }}>
             طلبات تفعيل الكورسات ({accessRequests.length})
           </h3>
@@ -1158,7 +1158,7 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
             {accessRequests.map((r) => (
               <div
                 key={r.id}
-                style={{ border: '1px solid #bfdbfe', background: '#f8fbff', borderRadius: '14px', padding: '0.85rem', display: 'flex', flexDirection: 'column', gap: '0.6rem' }}
+                style={{ border: '1px solid var(--tint-blue-border)', background: 'var(--tint-blue-soft)', borderRadius: '14px', padding: '0.85rem', display: 'flex', flexDirection: 'column', gap: '0.6rem' }}
               >
                 <div>
                   <strong style={{ color: 'var(--navy-deep)' }}>{r.full_name}</strong>
@@ -1168,7 +1168,7 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
                   </div>
                   <div style={{ marginTop: '6px', fontSize: '0.86rem' }}>
                     عايز يفعّل:{' '}
-                    <span style={{ background: 'var(--gold-tint)', color: '#7a5410', padding: '2px 8px', borderRadius: '8px', fontWeight: 800 }}>
+                    <span style={{ background: 'var(--gold-tint)', color: 'var(--gold-text)', padding: '2px 8px', borderRadius: '8px', fontWeight: 800 }}>
                       {r.course_title}
                     </span>
                   </div>
@@ -1251,8 +1251,8 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
                       border: '1px solid var(--border-warm)',
                       borderRadius: '16px',
                       padding: '1rem',
-                      background: approvalOf(s) === 'pending' ? '#fffbeb' : '#fffdf9',
-                      borderColor: approvalOf(s) === 'pending' ? '#fcd34d' : undefined,
+                      background: approvalOf(s) === 'pending' ? 'var(--tint-amber)' : 'var(--surface-warm)',
+                      borderColor: approvalOf(s) === 'pending' ? 'var(--tint-amber-border)' : undefined,
                       display: 'flex',
                       flexDirection: 'column',
                       justifyContent: 'space-between',
@@ -1268,8 +1268,8 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
                             fontWeight: 700,
                             padding: '2px 9px',
                             borderRadius: '999px',
-                            background: approvalOf(s) === 'pending' ? '#fffbeb' : s.is_active && approvalOf(s) === 'approved' ? '#ecfdf5' : '#fef2f2',
-                            color: approvalOf(s) === 'pending' ? '#b45309' : s.is_active && approvalOf(s) === 'approved' ? '#166534' : '#b91c1c',
+                            background: approvalOf(s) === 'pending' ? 'var(--tint-amber)' : s.is_active && approvalOf(s) === 'approved' ? 'var(--tint-green)' : 'var(--tint-red)',
+                            color: approvalOf(s) === 'pending' ? 'var(--amber-text)' : s.is_active && approvalOf(s) === 'approved' ? 'var(--green-text)' : 'var(--red-text)',
                           }}
                         >
                           {approvalOf(s) === 'pending' ? 'بانتظار الموافقة' : approvalOf(s) === 'rejected' ? 'مرفوض' : s.is_active ? 'نشط' : 'موقوف'}
@@ -1285,14 +1285,14 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
                         </div>
                       )}
                       {s.notes && (
-                        <div style={{ fontSize: '0.78rem', color: '#5c4022', marginTop: '5px', background: 'var(--bg-ivory)', borderRadius: '8px', padding: '4px 8px' }}>
+                        <div style={{ fontSize: '0.78rem', color: 'var(--bronze-text)', marginTop: '5px', background: 'var(--bg-ivory)', borderRadius: '8px', padding: '4px 8px' }}>
                           {s.notes}
                         </div>
                       )}
 
                       <div style={{ display: 'flex', flexWrap: 'wrap', gap: '5px', marginTop: '0.6rem' }}>
                         {enrolledCourses.length === 0 ? (
-                          <span style={{ fontSize: '0.76rem', color: '#b45309' }}>غير مشترك في أي كورس</span>
+                          <span style={{ fontSize: '0.76rem', color: 'var(--amber-text)' }}>غير مشترك في أي كورس</span>
                         ) : (
                           enrolledCourses.map((c) => (
                             <span
@@ -1300,7 +1300,7 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
                               style={{
                                 fontSize: '0.73rem',
                                 background: 'var(--gold-tint)',
-                                color: '#7a5410',
+                                color: 'var(--gold-text)',
                                 padding: '2px 8px',
                                 borderRadius: '8px',
                                 fontWeight: 700,
@@ -1435,7 +1435,7 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
               </button>
             </form>
 
-            <div className="classic-card" style={{ padding: '1.25rem', background: '#fffdf9' }}>
+            <div className="classic-card" style={{ padding: '1.25rem', background: 'var(--surface-warm)' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 800, color: 'var(--navy-deep)', marginBottom: '0.45rem' }}>
                 <Database size={18} color="#c4963a" />
                 <span>حالة ربط Supabase</span>

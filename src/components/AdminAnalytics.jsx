@@ -144,7 +144,7 @@ export default function AdminAnalytics() {
   if (error) {
     return (
       <div className="classic-card" style={{ padding: '1.5rem', textAlign: 'center' }}>
-        <p style={{ color: '#b91c1c', fontWeight: 700, margin: '0 0 1rem' }}>{error}</p>
+        <p style={{ color: 'var(--red-text)', fontWeight: 700, margin: '0 0 1rem' }}>{error}</p>
         <button type="button" className="btn btn-outline btn-sm" onClick={load}>
           <RefreshCw size={14} />
           <span>إعادة المحاولة</span>
@@ -220,7 +220,7 @@ export default function AdminAnalytics() {
                         <td style={tdStyle}>
                           <div style={{ fontWeight: 700, color: 'var(--navy-deep)' }}>
                             {s.full_name}
-                            {!s.is_active && <span style={{ marginInlineStart: 6, fontSize: '0.7rem', color: '#b91c1c' }}>(موقوف)</span>}
+                            {!s.is_active && <span style={{ marginInlineStart: 6, fontSize: '0.7rem', color: 'var(--red-text)' }}>(موقوف)</span>}
                           </div>
                           <div style={{ fontSize: '0.75rem', color: 'var(--muted)' }}>@{s.username}</div>
                         </td>
@@ -234,7 +234,7 @@ export default function AdminAnalytics() {
                       </tr>
                       {open && (
                         <tr>
-                          <td colSpan={9} style={{ padding: '0.4rem 0.6rem 1rem', background: '#fffdf9', borderBottom: '1px solid var(--border-warm)' }}>
+                          <td colSpan={9} style={{ padding: '0.4rem 0.6rem 1rem', background: 'var(--surface-warm)', borderBottom: '1px solid var(--border-warm)' }}>
                             <StudentDetail state={details[s.id]} />
                           </td>
                         </tr>
@@ -312,7 +312,7 @@ function StudentDetail({ state }) {
       </div>
     );
   }
-  if (state.error) return <p style={{ color: '#b91c1c', margin: '0.5rem' }}>{state.error}</p>;
+  if (state.error) return <p style={{ color: 'var(--red-text)', margin: '0.5rem' }}>{state.error}</p>;
   if (state.length === 0) return <p style={{ color: 'var(--muted)', margin: '0.5rem' }}>لم يفتح هذا الطالب أي درس بعد.</p>;
 
   return (

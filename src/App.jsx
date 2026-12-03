@@ -6,6 +6,8 @@ import {
   FileText,
   LogIn,
   UserPlus,
+  Moon,
+  Sun,
   LogOut,
   LayoutDashboard,
   Lock,
@@ -20,6 +22,7 @@ import { apiRequest } from './lib/api';
 import LoginModal from './components/LoginModal';
 import SignupModal from './components/SignupModal';
 import { readCache, writeCache } from './lib/localCache';
+import { getTheme, setTheme } from './lib/theme';
 
 // Loaded only when opened — keeps the first page light (the PDF reader alone is ~1 MB)
 const CoursePlayerView = lazy(() => import('./components/CoursePlayerView'));
@@ -37,6 +40,12 @@ export default function App() {
   const [selectedCategory, setSelectedCategory] = useState('الكل');
 
   const [loginOpen, setLoginOpen] = useState(false);
+  const [theme, setThemeState] = useState(getTheme);
+  const toggleTheme = () => {
+    const next = theme === 'dark' ? 'light' : 'dark';
+    setTheme(next);
+    setThemeState(next);
+  };
   const [signupOpen, setSignupOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
@@ -109,7 +118,7 @@ export default function App() {
           position: 'sticky',
           top: 0,
           zIndex: 100,
-          background: 'rgba(250, 247, 242, 0.9)',
+          background: 'var(--header-bg)',
           backdropFilter: 'blur(12px)',
           borderBottom: '1px solid var(--border-warm)',
         }}
@@ -195,7 +204,7 @@ export default function App() {
                     fontSize: '0.83rem',
                     fontWeight: 700,
                     color: 'var(--navy-deep)',
-                    background: '#fff',
+                    background: 'var(--surface)',
                     border: '1px solid var(--border-warm)',
                     padding: '0.4rem 0.8rem',
                     borderRadius: '10px',
@@ -222,6 +231,17 @@ export default function App() {
             )}
           </nav>
 
+          {/* Light / dark mode (visible on phones and desktop) */}
+          <button
+            type="button"
+            className="theme-toggle-btn"
+            onClick={toggleTheme}
+            aria-label={theme === 'dark' ? 'الوضع الفاتح' : 'الوضع الداكن'}
+            title={theme === 'dark' ? 'الوضع الفاتح' : 'الوضع الداكن'}
+          >
+            {theme === 'dark' ? <Sun size={19} /> : <Moon size={19} />}
+          </button>
+
           {/* Mobile Hamburger */}
           <button
             type="button"
@@ -242,7 +262,7 @@ export default function App() {
               exit={{ height: 0, opacity: 0 }}
               style={{
                 overflow: 'hidden',
-                background: '#fff',
+                background: 'var(--surface)',
                 borderTop: '1px solid var(--border-warm)',
                 paddingInline: '1rem',
               }}
@@ -358,7 +378,7 @@ export default function App() {
                   animate={{ opacity: 1, y: 0 }}
                   transition={{ duration: 0.45 }}
                   style={{
-                    background: 'linear-gradient(145deg, #ffffff 0%, #fffaf0 100%)',
+                    background: 'linear-gradient(145deg, var(--surface) 0%, var(--surface-cream) 100%)',
                     border: '1px solid rgba(196, 150, 58, 0.35)',
                     borderRadius: '26px',
                     padding: 'clamp(1.8rem, 4vw, 3rem) clamp(1.25rem, 3vw, 2.5rem)',
@@ -651,7 +671,7 @@ export default function App() {
                         style={{
                           padding: '0.9rem 1.25rem',
                           borderTop: '1px solid var(--border-warm)',
-                          background: '#fffdf9',
+                          background: 'var(--surface-warm)',
                           display: 'flex',
                           gap: '8px',
                         }}
@@ -730,11 +750,28 @@ export default function App() {
 
 
       <style>{`
+        .theme-toggle-btn {
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          background: var(--surface);
+          border: 1px solid var(--border-warm);
+          border-radius: 10px;
+          width: 40px;
+          height: 40px;
+          cursor: pointer;
+          color: var(--gold-accent);
+          flex-shrink: 0;
+          margin-inline-start: 8px;
+        }
+        .theme-toggle-btn:hover {
+          border-color: var(--gold-accent);
+        }
         .mobile-menu-btn {
           display: inline-flex;
           align-items: center;
           justify-content: center;
-          background: #fff;
+          background: var(--surface);
           border: 1px solid var(--border-warm);
           border-radius: 10px;
           width: 40px;

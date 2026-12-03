@@ -59,7 +59,7 @@ export default function Modal({ open, onClose, title, subtitle, maxWidth = 520, 
                 alignItems: 'flex-start',
                 justifyContent: 'space-between',
                 gap: '12px',
-                background: 'linear-gradient(180deg, #fffdf9 0%, #ffffff 100%)',
+                background: 'linear-gradient(180deg, var(--surface-warm) 0%, var(--surface) 100%)',
               }}
             >
               <div>

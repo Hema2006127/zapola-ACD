@@ -4,6 +4,17 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0" />
     <meta name="theme-color" content="#132238" />
+    <script>
+      // Apply the saved (or the device's) light/dark theme before the first paint — no white flash
+      (function () {
+        try {
+          var t = localStorage.getItem('zabola_theme');
+          if (t !== 'dark' && t !== 'light') t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+          document.documentElement.dataset.theme = t;
+          if (t === 'dark') document.querySelector('meta[name="theme-color"]').setAttribute('content', '#0d1520');
+        } catch (e) {}
+      })();
+    </script>
     <title>منصة زعبوله التعليمية | كورسات هندسة الحاسبات والاتصالات</title>
     <meta
       name="description"

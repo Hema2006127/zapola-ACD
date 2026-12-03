@@ -49,9 +49,9 @@ export default function LoginModal({ open, onClose, onSuccess, onOpenSignup }) {
         {error && (
           <div
             style={{
-              background: '#fef2f2',
-              border: '1px solid #fecaca',
-              color: '#b91c1c',
+              background: 'var(--tint-red)',
+              border: '1px solid var(--tint-red-border)',
+              color: 'var(--red-text)',
               padding: '0.7rem 0.9rem',
               borderRadius: '12px',
               fontSize: '0.88rem',

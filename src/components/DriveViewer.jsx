@@ -29,7 +29,7 @@ export default function DriveViewer({ lessonId, title, embedUrl }) {
   }, [tracker]);
 
   return (
-    <div className="classic-card" style={{ overflow: 'hidden', border: '1px solid rgba(196, 150, 58, 0.35)', background: '#f4f0e8' }}>
+    <div className="classic-card" style={{ overflow: 'hidden', border: '1px solid rgba(196, 150, 58, 0.35)', background: 'var(--reader-bg)' }}>
       <div
         style={{
           background: '#122338',

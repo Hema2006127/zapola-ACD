@@ -19,6 +19,90 @@
   --radius-sm: 10px;
   --radius-md: 16px;
   --radius-lg: 24px;
+
+  /* Surfaces & status colors (switch with the theme) */
+  --surface: #ffffff;
+  --surface-warm: #fffdf9;
+  --surface-cream: #fffaf0;
+  --surface-hover: #fffcf5;
+  --reader-bg: #f4f0e8;
+  --header-bg: rgba(250, 247, 242, 0.9);
+  --navy-solid: #122338;
+  --navy-solid-2: #1d3552;
+  --gold-text: #7a5410;
+  --bronze-text: #5c4022;
+  --tint-amber: #fffbeb;
+  --tint-amber-border: #fcd34d;
+  --amber-text: #92400e;
+  --tint-red: #fef2f2;
+  --tint-red-strong: #fee2e2;
+  --tint-red-border: #fecaca;
+  --red-text: #b91c1c;
+  --tint-green: #ecfdf5;
+  --tint-green-border: #bbf7d0;
+  --green-text: #166534;
+  --tint-blue: #eff6ff;
+  --tint-blue-soft: #f8fbff;
+  --tint-blue-border: #93c5fd;
+  --blue-text: #1e3a8a;
+  --scroll-thumb: #cbbfa9;
+  --scroll-thumb-hover: #b1a184;
+  color-scheme: light;
+}
+
+/* Dark mode — same navy & gold identity on a dark background */
+:root[data-theme='dark'] {
+  --bg-ivory: #0d1520;
+  --bg-ivory-soft: #182332;
+  --surface-card: #141e2b;
+  --navy-deep: #e6ecf4; /* used as the heading/text color */
+  --navy-mid: #b9c6d6;
+  --emerald-deep: #6ee7b7;
+  --gold-tint: rgba(196, 150, 58, 0.18);
+  --ink: #d9e1ea;
+  --muted: #94a3b4;
+  --border-warm: #2a3749;
+  --shadow-sm: 0 2px 10px rgba(0, 0, 0, 0.25);
+  --shadow-md: 0 10px 30px rgba(0, 0, 0, 0.35);
+  --shadow-lg: 0 22px 50px rgba(0, 0, 0, 0.45);
+
+  --surface: #172231;
+  --surface-warm: #162130;
+  --surface-cream: #1a2536;
+  --surface-hover: #1d2a3c;
+  --reader-bg: #0f1823;
+  --header-bg: rgba(13, 21, 32, 0.88);
+  --gold-text: #ecd49c;
+  --bronze-text: #e2cba8;
+  --tint-amber: rgba(245, 158, 11, 0.12);
+  --tint-amber-border: rgba(245, 158, 11, 0.45);
+  --amber-text: #fcd34d;
+  --tint-red: rgba(239, 68, 68, 0.12);
+  --tint-red-strong: rgba(239, 68, 68, 0.2);
+  --tint-red-border: rgba(239, 68, 68, 0.4);
+  --red-text: #fca5a5;
+  --tint-green: rgba(34, 197, 94, 0.12);
+  --tint-green-border: rgba(34, 197, 94, 0.4);
+  --green-text: #86efac;
+  --tint-blue: rgba(59, 130, 246, 0.12);
+  --tint-blue-soft: rgba(59, 130, 246, 0.08);
+  --tint-blue-border: rgba(59, 130, 246, 0.45);
+  --blue-text: #93c5fd;
+  --scroll-thumb: #334257;
+  --scroll-thumb-hover: #46587a;
+  color-scheme: dark;
+}
+
+:root[data-theme='dark'] body {
+  background-image:
+    radial-gradient(circle at 85% 8%, rgba(196, 150, 58, 0.07), transparent 36%),
+    radial-gradient(circle at 10% 35%, rgba(59, 130, 246, 0.05), transparent 40%);
+}
+
+body,
+.classic-card,
+.input {
+  transition: background-color 0.25s ease, color 0.25s ease, border-color 0.25s ease;
 }
 
 *,
@@ -116,7 +200,7 @@ textarea {
 }
 
 .btn-primary {
-  background: linear-gradient(135deg, var(--navy-deep), var(--navy-mid));
+  background: linear-gradient(135deg, var(--navy-solid), var(--navy-solid-2));
   color: #fff;
   box-shadow: 0 6px 18px rgba(18, 35, 56, 0.22);
 }
@@ -150,17 +234,17 @@ textarea {
 
 .btn-outline:hover:not(:disabled) {
   border-color: var(--gold-accent);
-  background: #fffcf5;
+  background: var(--surface-hover);
 }
 
 .btn-danger {
-  background: #fef2f2;
-  color: #b91c1c;
-  border-color: #fecaca;
+  background: var(--tint-red);
+  color: var(--red-text);
+  border-color: var(--tint-red-border);
 }
 
 .btn-danger:hover:not(:disabled) {
-  background: #fee2e2;
+  background: var(--tint-red-strong);
 }
 
 .btn-sm {
@@ -183,7 +267,7 @@ textarea {
   padding: 0.72rem 0.95rem;
   border-radius: 12px;
   border: 1px solid var(--border-warm);
-  background: #fff;
+  background: var(--surface);
   color: var(--ink);
   font-size: 0.95rem;
   transition: border-color 0.2s ease, box-shadow 0.2s ease;
@@ -303,9 +387,14 @@ textarea {
   background: var(--bg-ivory-soft);
 }
 ::-webkit-scrollbar-thumb {
-  background: #cbbfa9;
+  background: var(--scroll-thumb);
   border-radius: 999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #b1a184;
+  background: var(--scroll-thumb-hover);
+}
+
+:root[data-theme='dark'] .btn-primary {
+  background: linear-gradient(135deg, #24466e, #2f5a8a);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
 }

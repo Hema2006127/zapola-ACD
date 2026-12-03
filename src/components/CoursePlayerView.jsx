@@ -116,7 +116,7 @@ export default function CoursePlayerView({ courseId, user, onBack, onOpenLogin, 
     return (
       <div className="container" style={{ paddingBlock: '3rem', textAlign: 'center' }}>
         <div className="classic-card" style={{ padding: '2rem', maxWidth: '480px', marginInline: 'auto' }}>
-          <p style={{ color: '#b91c1c', fontWeight: 700 }}>{error || 'تعذر العثور على الكورس'}</p>
+          <p style={{ color: 'var(--red-text)', fontWeight: 700 }}>{error || 'تعذر العثور على الكورس'}</p>
           <button type="button" className="btn btn-outline" onClick={onBack}>
             العودة إلى الكورسات
           </button>
@@ -150,7 +150,7 @@ export default function CoursePlayerView({ courseId, user, onBack, onOpenLogin, 
                     padding: '0.75rem 0.85rem',
                     borderRadius: '12px',
                     border: isSelected ? '1.5px solid var(--gold-accent)' : '1px solid var(--border-warm)',
-                    background: isSelected ? 'var(--gold-tint)' : '#fff',
+                    background: isSelected ? 'var(--gold-tint)' : 'var(--surface)',
                     cursor: 'pointer',
                     display: 'flex',
                     alignItems: 'flex-start',
@@ -256,9 +256,9 @@ export default function CoursePlayerView({ courseId, user, onBack, onOpenLogin, 
               display: 'inline-flex',
               alignItems: 'center',
               gap: '8px',
-              background: '#ecfdf5',
-              border: '1px solid #bbf7d0',
-              color: '#166534',
+              background: 'var(--tint-green)',
+              border: '1px solid var(--tint-green-border)',
+              color: 'var(--green-text)',
               padding: '0.45rem 0.9rem',
               borderRadius: '999px',
               fontSize: '0.82rem',
@@ -274,7 +274,7 @@ export default function CoursePlayerView({ courseId, user, onBack, onOpenLogin, 
             <span>إنشاء حساب</span>
           </button>
         ) : user.role === 'student' && accessStatus === 'pending' ? (
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', background: '#fffbeb', border: '1px solid #fcd34d', color: '#92400e', padding: '0.45rem 0.9rem', borderRadius: '999px', fontSize: '0.82rem', fontWeight: 700 }}>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', background: 'var(--tint-amber)', border: '1px solid var(--tint-amber-border)', color: 'var(--amber-text)', padding: '0.45rem 0.9rem', borderRadius: '999px', fontSize: '0.82rem', fontWeight: 700 }}>
             <Clock size={15} />
             <span>طلبك قيد المراجعة</span>
           </span>
@@ -424,8 +424,8 @@ export default function CoursePlayerView({ courseId, user, onBack, onOpenLogin, 
                           fontWeight: 700,
                           padding: '2px 10px',
                           borderRadius: '999px',
-                          background: activeLesson.type === 'video' ? '#eff6ff' : activeLesson.type === 'drive' ? '#ecfdf5' : '#fef3c7',
-                          color: activeLesson.type === 'video' ? '#1d4ed8' : activeLesson.type === 'drive' ? '#166534' : '#92400e',
+                          background: activeLesson.type === 'video' ? 'var(--tint-blue)' : activeLesson.type === 'drive' ? 'var(--tint-green)' : 'var(--tint-amber)',
+                          color: activeLesson.type === 'video' ? 'var(--blue-text)' : activeLesson.type === 'drive' ? 'var(--green-text)' : 'var(--amber-text)',
                         }}
                       >
                         {activeLesson.type === 'video'
@@ -526,7 +526,7 @@ export default function CoursePlayerView({ courseId, user, onBack, onOpenLogin, 
               const isOpen = openFolders[group.key] ?? (activeInside || !hasFoldersOpenDefault(groups, activeLesson));
               const done = group.lessons.filter((l) => l.completed).length;
               return (
-                <div key={group.key} style={{ border: '1px solid var(--border-warm)', borderRadius: '14px', overflow: 'hidden', background: '#fffdf9' }}>
+                <div key={group.key} style={{ border: '1px solid var(--border-warm)', borderRadius: '14px', overflow: 'hidden', background: 'var(--surface-warm)' }}>
                   <button
                     type="button"
                     onClick={() => setOpenFolders((prev) => ({ ...prev, [group.key]: !isOpen }))}
