@@ -130,6 +130,15 @@ export function initDatabase() {
       PRIMARY KEY (user_id, lesson_id)
     );
 
+    CREATE TABLE IF NOT EXISTS course_access_requests (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      course_id INTEGER NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+      status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'approved', 'rejected')),
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      UNIQUE(user_id, course_id)
+    );
+
     CREATE TABLE IF NOT EXISTS lesson_activity (
       user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       lesson_id INTEGER NOT NULL REFERENCES lessons(id) ON DELETE CASCADE,

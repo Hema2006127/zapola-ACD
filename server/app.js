@@ -285,6 +285,38 @@ export function createApp(store) {
     })
   );
 
+  // One-click "اطلب تفعيل الكورس" from a logged-in student on a locked course
+  app.post(
+    '/api/courses/:id/access-request',
+    requireAuth,
+    asyncHandler(async (req, res) => {
+      if (req.user.role !== 'student') return res.status(400).json({ error: 'هذا الطلب متاح للطلاب فقط' });
+      const courseId = Number(req.params.id);
+      const course = courseId ? await store.getCourseDetail(courseId, req.user) : null;
+      if (!course) return res.status(404).json({ error: 'الكورس غير موجود' });
+      if (course.has_access) return res.json({ ok: true, status: 'approved' });
+      try {
+        await store.requestCourseAccess(req.user.id, courseId);
+      } catch (err) {
+        if (err.schemaMissing) return res.status(503).json({ error: 'الخدمة غير مفعّلة بعد — تواصل مع المعلم', detail: err.message });
+        throw err;
+      }
+      res.status(201).json({ ok: true, status: 'pending' });
+    })
+  );
+
+  app.get(
+    '/api/my/access-requests',
+    requireAuth,
+    asyncHandler(async (req, res) => {
+      try {
+        res.json({ requests: await store.listMyAccessRequests(req.user.id) });
+      } catch {
+        res.json({ requests: [] }); // table not created yet → behave as "no requests"
+      }
+    })
+  );
+
   app.post(
     '/api/lessons/:id/progress',
     requireAuth,
@@ -689,6 +721,31 @@ export function createApp(store) {
         course_ids: Array.isArray(req.body?.course_ids) ? await store.filterExistingCourseIds(req.body.course_ids) : undefined,
       });
       res.json({ ok: true });
+    })
+  );
+
+  // Course unlock requests ("اطلب تفعيل الكورس")
+  app.get(
+    '/api/admin/access-requests',
+    requireAdmin,
+    asyncHandler(async (_req, res) => {
+      try {
+        res.json({ requests: await store.listPendingAccessRequests() });
+      } catch (err) {
+        res.json({ requests: [], setupNeeded: true, detail: err.message });
+      }
+    })
+  );
+
+  app.put(
+    '/api/admin/access-requests/:id',
+    requireAdmin,
+    asyncHandler(async (req, res) => {
+      const status = String(req.body?.status || '');
+      if (!['approved', 'rejected'].includes(status)) return res.status(400).json({ error: 'حالة غير صالحة' });
+      const ok = await store.resolveAccessRequest(Number(req.params.id), status);
+      if (!ok) return res.status(404).json({ error: 'الطلب غير موجود' });
+      res.json({ ok: true, status });
     })
   );
 

@@ -373,6 +373,49 @@ export function createSqliteStore() {
       return `/api/covers/${path.basename(filename)}`;
     },
 
+    // "اطلب تفعيل الكورس" — one click from a logged-in student on a locked course
+    async requestCourseAccess(userId, courseId) {
+      db.prepare(
+        `INSERT INTO course_access_requests (user_id, course_id, status) VALUES (?, ?, 'pending')
+         ON CONFLICT(user_id, course_id) DO UPDATE SET status = 'pending', created_at = datetime('now')`
+      ).run(userId, courseId);
+    },
+
+    async listMyAccessRequests(userId) {
+      return db
+        .prepare('SELECT course_id, status FROM course_access_requests WHERE user_id = ?')
+        .all(userId)
+        .map((r) => ({ course_id: Number(r.course_id), status: r.status }));
+    },
+
+    // Requests for a course the student already has (teacher added it manually) are closed automatically.
+    async listPendingAccessRequests() {
+      db.prepare(
+        `UPDATE course_access_requests SET status = 'approved'
+         WHERE status = 'pending' AND EXISTS (SELECT 1 FROM enrollments e WHERE e.user_id = course_access_requests.user_id AND e.course_id = course_access_requests.course_id)`
+      ).run();
+      return db
+        .prepare(
+          `SELECT r.id, r.user_id, r.course_id, r.created_at, u.full_name, u.username, u.phone, c.title AS course_title
+           FROM course_access_requests r
+           JOIN users u ON u.id = r.user_id
+           JOIN courses c ON c.id = r.course_id
+           WHERE r.status = 'pending'
+           ORDER BY r.created_at ASC, r.id ASC`
+        )
+        .all();
+    },
+
+    async resolveAccessRequest(requestId, status) {
+      const req = db.prepare('SELECT user_id, course_id FROM course_access_requests WHERE id = ?').get(requestId);
+      if (!req) return false;
+      inTransaction(() => {
+        if (status === 'approved') db.prepare('INSERT OR IGNORE INTO enrollments (user_id, course_id) VALUES (?, ?)').run(req.user_id, req.course_id);
+        db.prepare('UPDATE course_access_requests SET status = ? WHERE id = ?').run(status, requestId);
+      });
+      return true;
+    },
+
     async deleteStudent(studentId) {
       db.prepare("DELETE FROM users WHERE id = ? AND role = 'student'").run(studentId);
     },

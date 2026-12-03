@@ -81,6 +81,7 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
   // Student management state
   const [studentSearch, setStudentSearch] = useState('');
   const [studentFilter, setStudentFilter] = useState('all'); // all | pending | approved | rejected
+  const [accessRequests, setAccessRequests] = useState([]); // "اطلب من زعبوله" course unlock requests
   const [studentModalOpen, setStudentModalOpen] = useState(false);
   const [editingStudent, setEditingStudent] = useState(null);
   const [studentForm, setStudentForm] = useState({
@@ -109,9 +110,14 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
 
   const loadAdminData = async () => {
     try {
-      const [ov, st] = await Promise.all([apiRequest('/api/admin/overview'), apiRequest('/api/admin/students')]);
+      const [ov, st, ar] = await Promise.all([
+        apiRequest('/api/admin/overview'),
+        apiRequest('/api/admin/students'),
+        apiRequest('/api/admin/access-requests'),
+      ]);
       setStats(ov.stats);
       setStudents(st.students);
+      setAccessRequests(ar.requests || []);
     } catch (err) {
       showToast(err.message);
     }
@@ -438,6 +444,17 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
     }
   };
 
+  // Course unlock requests: accept = the course opens for the student immediately
+  const resolveAccessRequest = async (r, status) => {
+    try {
+      await apiRequest(`/api/admin/access-requests/${r.id}`, { method: 'PUT', body: JSON.stringify({ status }) });
+      await loadAdminData();
+      showToast(status === 'approved' ? `تم تفعيل "${r.course_title}" لـ ${r.full_name} ✅` : 'تم رفض الطلب');
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
   // Self-registered students: accept / reject
   const setApproval = async (s, status) => {
     if (status === 'rejected' && !window.confirm(`رفض حساب ${s.full_name}؟ لن يستطيع تسجيل الدخول.`)) return;
@@ -618,7 +635,7 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
         <KpiCard icon={<BookOpen size={20} />} label="إجمالي الكورسات" value={stats.courses} accent="#122338" />
         <KpiCard icon={<Video size={20} />} label="الدروس والملفات" value={stats.lessons} accent="#163f34" />
         <KpiCard icon={<Users size={20} />} label="حسابات الطلاب" value={stats.students} accent="#5c4022" />
-        <KpiCard icon={<Inbox size={20} />} label="حسابات بانتظار الموافقة" value={pendingCount} accent="#c4963a" />
+        <KpiCard icon={<Inbox size={20} />} label="طلبات بانتظار الموافقة" value={pendingCount + accessRequests.length} accent="#c4963a" />
       </div>
 
       {pendingCount > 0 && (
@@ -650,6 +667,32 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
         </button>
       )}
 
+      {accessRequests.length > 0 && (
+        <button
+          type="button"
+          onClick={() => setTab('students')}
+          style={{
+            width: '100%',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '10px',
+            background: '#eff6ff',
+            border: '1px solid #93c5fd',
+            color: '#1e3a8a',
+            borderRadius: '14px',
+            padding: '0.8rem 1rem',
+            marginBottom: '1rem',
+            fontWeight: 700,
+            fontSize: '0.92rem',
+            cursor: 'pointer',
+            textAlign: 'right',
+          }}
+        >
+          <BookOpen size={18} />
+          <span>فيه {accessRequests.length} طلب تفعيل كورس مستني موافقتك — اضغط هنا للمراجعة</span>
+        </button>
+      )}
+
       {/* Navigation Tabs */}
       <div style={{ display: 'flex', gap: '0.55rem', overflowX: 'auto', paddingBottom: '0.5rem', marginBottom: '1.25rem' }}>
         <TabButton active={tab === 'courses'} onClick={() => setTab('courses')} icon={<BookOpen size={17} />} label="الكورسات والدروس" />
@@ -657,7 +700,7 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
           active={tab === 'students'}
           onClick={() => setTab('students')}
           icon={<Users size={17} />}
-          label={pendingCount > 0 ? `حسابات الطلاب (${pendingCount} جديد)` : 'حسابات الطلاب'}
+          label={pendingCount + accessRequests.length > 0 ? `حسابات الطلاب (${pendingCount + accessRequests.length} جديد)` : 'حسابات الطلاب'}
         />
         <TabButton active={tab === 'analytics'} onClick={() => setTab('analytics')} icon={<BarChart3 size={17} />} label="الإحصائيات والمشاهدات" />
         <TabButton active={tab === 'settings'} onClick={() => setTab('settings')} icon={<Settings size={17} />} label="الإعدادات و Supabase" />
@@ -916,6 +959,47 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
       {/* TAB 2: STUDENTS MANAGEMENT */}
       {/* TAB: ANALYTICS — who logs in / watches the most */}
       {tab === 'analytics' && <AdminAnalytics />}
+
+      {tab === 'students' && accessRequests.length > 0 && (
+        <div className="classic-card" style={{ padding: '1.25rem', marginBottom: '1rem', borderColor: '#93c5fd' }}>
+          <h3 className="font-classic" style={{ margin: '0 0 0.85rem', fontSize: '1.2rem', color: 'var(--navy-deep)' }}>
+            طلبات تفعيل الكورسات ({accessRequests.length})
+          </h3>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: '0.75rem' }}>
+            {accessRequests.map((r) => (
+              <div
+                key={r.id}
+                style={{ border: '1px solid #bfdbfe', background: '#f8fbff', borderRadius: '14px', padding: '0.85rem', display: 'flex', flexDirection: 'column', gap: '0.6rem' }}
+              >
+                <div>
+                  <strong style={{ color: 'var(--navy-deep)' }}>{r.full_name}</strong>
+                  <div style={{ fontSize: '0.8rem', color: 'var(--muted)' }}>
+                    @{r.username}
+                    {r.phone ? ` • ${r.phone}` : ''}
+                  </div>
+                  <div style={{ marginTop: '6px', fontSize: '0.86rem' }}>
+                    عايز يفعّل:{' '}
+                    <span style={{ background: 'var(--gold-tint)', color: '#7a5410', padding: '2px 8px', borderRadius: '8px', fontWeight: 800 }}>
+                      {r.course_title}
+                    </span>
+                  </div>
+                  {r.created_at && <div style={{ fontSize: '0.74rem', color: 'var(--muted)', marginTop: '4px' }}>{formatSignupDate(r.created_at)}</div>}
+                </div>
+                <div style={{ display: 'flex', gap: '6px' }}>
+                  <button type="button" onClick={() => resolveAccessRequest(r, 'approved')} className="btn btn-sm" style={{ flex: 1, background: '#16a34a', color: '#fff' }}>
+                    <CheckCircle2 size={15} />
+                    <span>قبول وتفعيل</span>
+                  </button>
+                  <button type="button" onClick={() => resolveAccessRequest(r, 'rejected')} className="btn btn-danger btn-sm" style={{ flex: 1 }}>
+                    <XCircle size={15} />
+                    <span>رفض</span>
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {tab === 'students' && (
         <div className="classic-card" style={{ padding: '1.25rem' }}>

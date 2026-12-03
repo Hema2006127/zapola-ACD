@@ -12,6 +12,8 @@ import {
   ChevronRight,
   ChevronLeft,
   HardDrive,
+  Send,
+  Clock,
 } from 'lucide-react';
 import ProtectedVideoPlayer from './ProtectedVideoPlayer';
 import ProtectedPdfViewer from './ProtectedPdfViewer';
@@ -23,6 +25,10 @@ export default function CoursePlayerView({ courseId, user, onBack, onOpenLogin, 
   const [activeLessonId, setActiveLessonId] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  // One-click "اطلب من زعبوله" for a logged-in student on a locked course: null | 'pending' | 'rejected' | 'approved'
+  const [accessStatus, setAccessStatus] = useState(null);
+  const [requesting, setRequesting] = useState(false);
+  const [requestError, setRequestError] = useState('');
 
   const loadCourse = async () => {
     setLoading(true);
@@ -46,6 +52,36 @@ export default function CoursePlayerView({ courseId, user, onBack, onOpenLogin, 
   useEffect(() => {
     loadCourse();
   }, [courseId, user?.id]);
+
+  useEffect(() => {
+    setAccessStatus(null);
+    setRequestError('');
+    if (user?.role !== 'student') return;
+    let cancelled = false;
+    apiRequest('/api/my/access-requests')
+      .then((data) => {
+        const mine = data.requests.find((r) => Number(r.course_id) === Number(courseId));
+        if (!cancelled) setAccessStatus(mine?.status || null);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [courseId, user?.id, user?.role]);
+
+  const requestAccess = async () => {
+    setRequesting(true);
+    setRequestError('');
+    try {
+      const data = await apiRequest(`/api/courses/${courseId}/access-request`, { method: 'POST' });
+      if (data.status === 'approved') await loadCourse();
+      else setAccessStatus('pending');
+    } catch (err) {
+      setRequestError(err.message);
+    } finally {
+      setRequesting(false);
+    }
+  };
 
   if (loading) {
     return (
@@ -146,6 +182,16 @@ export default function CoursePlayerView({ courseId, user, onBack, onOpenLogin, 
             <UserPlus size={16} />
             <span>إنشاء حساب</span>
           </button>
+        ) : user.role === 'student' && accessStatus === 'pending' ? (
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', background: '#fffbeb', border: '1px solid #fcd34d', color: '#92400e', padding: '0.45rem 0.9rem', borderRadius: '999px', fontSize: '0.82rem', fontWeight: 700 }}>
+            <Clock size={15} />
+            <span>طلبك قيد المراجعة</span>
+          </span>
+        ) : user.role === 'student' ? (
+          <button type="button" onClick={requestAccess} disabled={requesting} className="btn btn-gold">
+            <Send size={16} />
+            <span>{requesting ? 'جاري الإرسال...' : 'اطلب من زعبوله'}</span>
+          </button>
         ) : null}
       </div>
 
@@ -185,11 +231,30 @@ export default function CoursePlayerView({ courseId, user, onBack, onOpenLogin, 
                 هذا المحتوى التعليمي محمي
               </h2>
               <p style={{ maxWidth: '500px', margin: '0 auto 1.5rem', color: 'rgba(255,255,255,0.82)', fontSize: '0.96rem' }}>
-                {user
-                  ? 'حسابك غير مشترك في هذا الكورس حالياً — المعلم هيفعّله لك قريباً.'
-                  : 'لمشاهدة الفيديوهات وملفات الـ PDF، سجّل الدخول بحسابك أو أنشئ حساب جديد.'}
+                {!user
+                  ? 'لمشاهدة الفيديوهات وملفات الـ PDF، سجّل الدخول بحسابك أو أنشئ حساب جديد.'
+                  : accessStatus === 'pending'
+                  ? 'تم إرسال طلبك ✨ زعبلوي هيفعّل لك الكورس في أقرب وقت.'
+                  : accessStatus === 'rejected'
+                  ? 'لم يتم قبول طلبك السابق — تقدر تبعت طلب جديد أو تتواصل مع المعلم.'
+                  : 'الكورس ده مش مفعّل على حسابك — دوس الزرار وزعبوله هيفعّله لك.'}
               </p>
+              {requestError && (
+                <p style={{ color: '#fecaca', fontWeight: 700, margin: '-0.75rem 0 1rem', fontSize: '0.9rem' }}>{requestError}</p>
+              )}
               <div style={{ display: 'flex', gap: '10px', justifyContent: 'center', flexWrap: 'wrap' }}>
+                {user?.role === 'student' && accessStatus !== 'pending' && (
+                  <button type="button" onClick={requestAccess} disabled={requesting} className="btn btn-gold">
+                    <Send size={17} />
+                    <span>{requesting ? 'جاري الإرسال...' : 'اطلب من زعبوله يفعّل الكورس'}</span>
+                  </button>
+                )}
+                {user?.role === 'student' && accessStatus === 'pending' && (
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', background: 'rgba(196,150,58,0.18)', border: '1px solid rgba(196,150,58,0.5)', color: '#e7cf96', padding: '0.6rem 1.1rem', borderRadius: '12px', fontWeight: 700 }}>
+                    <Clock size={17} />
+                    <span>طلبك قيد المراجعة</span>
+                  </span>
+                )}
                 {!user && (
                   <button type="button" onClick={onOpenSignup} className="btn btn-gold">
                     <UserPlus size={17} />

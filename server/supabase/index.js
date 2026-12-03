@@ -1,5 +1,5 @@
 // Supabase data store — assembled from one module per domain:
-//   settings.js  users.js  courses.js  lessons.js  students.js  requests.js  stats.js  analytics.js  storage.js  seed.js
+//   settings.js  users.js  courses.js  lessons.js  students.js  requests.js  stats.js  analytics.js  accessRequests.js  storage.js  seed.js
 import { createSupabaseClient } from './client.js';
 import { createSettingsQueries } from './settings.js';
 import { createUserQueries } from './users.js';
@@ -9,6 +9,7 @@ import { createStudentQueries } from './students.js';
 import { createRequestQueries } from './requests.js';
 import { createStatsQueries } from './stats.js';
 import { createAnalyticsQueries } from './analytics.js';
+import { createAccessRequestQueries } from './accessRequests.js';
 import { createStorageQueries, ensureBuckets } from './storage.js';
 import { ensureSeedData } from './seed.js';
 
@@ -36,5 +37,6 @@ export async function createSupabaseStore() {
     ...createRequestQueries(ctx),
     ...createStatsQueries(ctx),
     ...createAnalyticsQueries(ctx),
+    ...createAccessRequestQueries(ctx),
   };
 }
