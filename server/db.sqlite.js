@@ -123,9 +123,12 @@ export function createSqliteStore() {
         for (const r of progRows) completedSet.add(Number(r.lesson_id));
       }
 
+      const sections = db.prepare('SELECT id, title, sort_order FROM course_sections WHERE course_id = ? ORDER BY sort_order ASC, id ASC').all(courseId);
+
       const lessons = lessonsRaw.map((l) => ({
         id: l.id,
         course_id: l.course_id,
+        section_id: l.section_id ?? null,
         title: l.title,
         description: l.description,
         type: l.type,
@@ -147,6 +150,7 @@ export function createSqliteStore() {
         ...course,
         is_published: Boolean(course.is_published),
         has_access: hasAccess,
+        sections,
         lessons,
       };
     },
@@ -229,8 +233,8 @@ export function createSqliteStore() {
       const maxOrder = db.prepare('SELECT COALESCE(MAX(sort_order), 0) AS m FROM lessons WHERE course_id = ?').get(data.course_id).m;
       const res = db
         .prepare(
-          `INSERT INTO lessons (course_id, title, description, type, youtube_id, drive_url, duration_label, pdf_filename, pdf_original_name, pdf_size, sort_order)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          `INSERT INTO lessons (course_id, title, description, type, youtube_id, drive_url, duration_label, pdf_filename, pdf_original_name, pdf_size, sort_order, section_id)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
         .run(
           data.course_id,
@@ -243,9 +247,47 @@ export function createSqliteStore() {
           data.pdf_filename || '',
           data.pdf_original_name || '',
           data.pdf_size || 0,
-          Number(maxOrder) + 1
+          Number(maxOrder) + 1,
+          data.section_id || null
         );
       return db.prepare('SELECT * FROM lessons WHERE id = ?').get(Number(res.lastInsertRowid));
+    },
+
+    // ---- Course folders (sections) ----
+    async getSection(sectionId) {
+      return db.prepare('SELECT * FROM course_sections WHERE id = ?').get(sectionId) || null;
+    },
+
+    async createSection(courseId, title) {
+      const maxOrder = db.prepare('SELECT COALESCE(MAX(sort_order), 0) AS m FROM course_sections WHERE course_id = ?').get(courseId).m;
+      const res = db.prepare('INSERT INTO course_sections (course_id, title, sort_order) VALUES (?, ?, ?)').run(courseId, title, Number(maxOrder) + 1);
+      return db.prepare('SELECT * FROM course_sections WHERE id = ?').get(Number(res.lastInsertRowid));
+    },
+
+    async renameSection(sectionId, title) {
+      db.prepare('UPDATE course_sections SET title = ? WHERE id = ?').run(title, sectionId);
+    },
+
+    // The folder's lessons are kept — they move to "بدون فولدر"
+    async deleteSection(sectionId) {
+      inTransaction(() => {
+        db.prepare('UPDATE lessons SET section_id = NULL WHERE section_id = ?').run(sectionId);
+        db.prepare('DELETE FROM course_sections WHERE id = ?').run(sectionId);
+      });
+    },
+
+    async setSectionOrders(items) {
+      const stmt = db.prepare('UPDATE course_sections SET sort_order = ? WHERE id = ?');
+      inTransaction(() => items.forEach(({ id, sort_order }) => stmt.run(sort_order, id)));
+    },
+
+    async setLessonSection(lessonId, sectionId, sortOrder) {
+      db.prepare('UPDATE lessons SET section_id = ?, sort_order = ? WHERE id = ?').run(sectionId || null, sortOrder, lessonId);
+    },
+
+    async setLessonOrders(items) {
+      const stmt = db.prepare('UPDATE lessons SET sort_order = ? WHERE id = ?');
+      inTransaction(() => items.forEach(({ id, sort_order }) => stmt.run(sort_order, id)));
     },
 
     async deleteLesson(lessonId) {

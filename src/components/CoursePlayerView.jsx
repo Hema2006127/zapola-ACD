@@ -14,11 +14,30 @@ import {
   HardDrive,
   Send,
   Clock,
+  Folder,
+  FolderOpen,
+  ChevronDown,
 } from 'lucide-react';
 import ProtectedVideoPlayer from './ProtectedVideoPlayer';
 import ProtectedPdfViewer from './ProtectedPdfViewer';
 import DriveViewer, { DRIVE_KIND_LABEL, driveKind } from './DriveViewer';
 import { apiRequest } from '../lib/api';
+
+// Lessons grouped by folder: lessons without a folder first, then each folder in order.
+// Empty folders are hidden from students.
+function groupLessons(course) {
+  const all = course?.lessons || [];
+  const sections = course?.sections || [];
+  const known = new Set(sections.map((s) => Number(s.id)));
+  const groups = [];
+  const loose = all.filter((l) => !l.section_id || !known.has(Number(l.section_id)));
+  if (loose.length) groups.push({ key: 'none', title: null, lessons: loose });
+  for (const sec of sections) {
+    const items = all.filter((l) => Number(l.section_id) === Number(sec.id));
+    if (items.length) groups.push({ key: String(sec.id), title: sec.title, lessons: items });
+  }
+  return groups;
+}
 
 export default function CoursePlayerView({ courseId, user, onBack, onOpenLogin, onOpenSignup }) {
   const [course, setCourse] = useState(null);
@@ -29,6 +48,7 @@ export default function CoursePlayerView({ courseId, user, onBack, onOpenLogin, 
   const [accessStatus, setAccessStatus] = useState(null);
   const [requesting, setRequesting] = useState(false);
   const [requestError, setRequestError] = useState('');
+  const [openFolders, setOpenFolders] = useState({}); // folder key → open/closed (overrides the default)
 
   const loadCourse = async () => {
     setLoading(true);
@@ -36,10 +56,11 @@ export default function CoursePlayerView({ courseId, user, onBack, onOpenLogin, 
     try {
       const data = await apiRequest(`/api/courses/${courseId}`);
       setCourse(data.course);
-      if (data.course?.lessons?.length > 0) {
+      const firstGroup = groupLessons(data.course)[0];
+      if (firstGroup) {
         setActiveLessonId((prev) => {
           const exists = data.course.lessons.some((l) => l.id === prev);
-          return exists ? prev : data.course.lessons[0].id;
+          return exists ? prev : firstGroup.lessons[0].id;
         });
       }
     } catch (err) {
@@ -104,11 +125,81 @@ export default function CoursePlayerView({ courseId, user, onBack, onOpenLogin, 
     );
   }
 
-  const lessons = course.lessons || [];
+  const groups = groupLessons(course);
+  const hasFolders = groups.some((g) => g.title);
+  // Flat list in display order — used for "previous / next lesson"
+  const lessons = groups.flatMap((g) => g.lessons);
   const activeIndex = lessons.findIndex((l) => l.id === activeLessonId);
   const activeLesson = activeIndex >= 0 ? lessons[activeIndex] : lessons[0] || null;
   const completedCount = lessons.filter((l) => l.completed).length;
   const progressPct = lessons.length > 0 ? Math.round((completedCount / lessons.length) * 100) : 0;
+
+  const renderLesson = (lesson, number) => {
+              const isSelected = activeLesson?.id === lesson.id && course.has_access;
+              return (
+                <button
+                  key={lesson.id}
+                  type="button"
+                  onClick={() => {
+                    if (course.has_access) setActiveLessonId(lesson.id);
+                    else if (!user) onOpenLogin();
+                  }}
+                  style={{
+                    width: '100%',
+                    textAlign: 'right',
+                    padding: '0.75rem 0.85rem',
+                    borderRadius: '12px',
+                    border: isSelected ? '1.5px solid var(--gold-accent)' : '1px solid var(--border-warm)',
+                    background: isSelected ? 'var(--gold-tint)' : '#fff',
+                    cursor: 'pointer',
+                    display: 'flex',
+                    alignItems: 'flex-start',
+                    gap: '10px',
+                    transition: 'all 0.18s ease',
+                  }}
+                >
+                  <div
+                    style={{
+                      width: '32px',
+                      height: '32px',
+                      borderRadius: '10px',
+                      flexShrink: 0,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      background: !course.has_access
+                        ? '#f1f5f9'
+                        : lesson.type === 'video'
+                        ? 'rgba(18, 35, 56, 0.08)'
+                        : 'rgba(196, 150, 58, 0.15)',
+                      color: !course.has_access ? '#64748b' : lesson.type === 'video' ? 'var(--navy-deep)' : '#9a6e17',
+                    }}
+                  >
+                    {!course.has_access ? (
+                      <Lock size={15} />
+                    ) : lesson.type === 'video' ? (
+                      <PlayCircle size={17} />
+                    ) : lesson.type === 'drive' ? (
+                      <HardDrive size={16} />
+                    ) : (
+                      <FileText size={16} />
+                    )}
+                  </div>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontSize: '0.88rem', fontWeight: 700, color: 'var(--navy-deep)', lineHeight: 1.4 }}>
+                      {number}. {lesson.title}
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: '3px' }}>
+                      <span style={{ fontSize: '0.75rem', color: 'var(--muted)' }}>
+                        {lesson.type === 'video' ? 'فيديو يوتيوب' : lesson.type === 'drive' ? 'Google Drive' : 'ملف PDF'}
+                        {lesson.duration_label ? ` • ${lesson.duration_label}` : ''}
+                      </span>
+                      {lesson.completed && <CheckCircle2 size={14} color="#15803d" />}
+                    </div>
+                  </div>
+                </button>
+              );
+  };
 
   const toggleCompletion = async (lesson) => {
     if (!user || !course.has_access) return;
@@ -421,70 +512,44 @@ export default function CoursePlayerView({ courseId, user, onBack, onOpenLogin, 
           </div>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
-            {lessons.map((lesson, idx) => {
-              const isSelected = activeLesson?.id === lesson.id && course.has_access;
+            {groups.map((group) => {
+              if (!group.title) return group.lessons.map((lesson, idx) => renderLesson(lesson, idx + 1));
+              const activeInside = group.lessons.some((l) => l.id === activeLesson?.id);
+              const isOpen = openFolders[group.key] ?? (activeInside || !hasFoldersOpenDefault(groups, activeLesson));
+              const done = group.lessons.filter((l) => l.completed).length;
               return (
-                <button
-                  key={lesson.id}
-                  type="button"
-                  onClick={() => {
-                    if (course.has_access) setActiveLessonId(lesson.id);
-                    else if (!user) onOpenLogin();
-                  }}
-                  style={{
-                    width: '100%',
-                    textAlign: 'right',
-                    padding: '0.75rem 0.85rem',
-                    borderRadius: '12px',
-                    border: isSelected ? '1.5px solid var(--gold-accent)' : '1px solid var(--border-warm)',
-                    background: isSelected ? 'var(--gold-tint)' : '#fff',
-                    cursor: 'pointer',
-                    display: 'flex',
-                    alignItems: 'flex-start',
-                    gap: '10px',
-                    transition: 'all 0.18s ease',
-                  }}
-                >
-                  <div
+                <div key={group.key} style={{ border: '1px solid var(--border-warm)', borderRadius: '14px', overflow: 'hidden', background: '#fffdf9' }}>
+                  <button
+                    type="button"
+                    onClick={() => setOpenFolders((prev) => ({ ...prev, [group.key]: !isOpen }))}
                     style={{
-                      width: '32px',
-                      height: '32px',
-                      borderRadius: '10px',
-                      flexShrink: 0,
+                      width: '100%',
                       display: 'flex',
                       alignItems: 'center',
-                      justifyContent: 'center',
-                      background: !course.has_access
-                        ? '#f1f5f9'
-                        : lesson.type === 'video'
-                        ? 'rgba(18, 35, 56, 0.08)'
-                        : 'rgba(196, 150, 58, 0.15)',
-                      color: !course.has_access ? '#64748b' : lesson.type === 'video' ? 'var(--navy-deep)' : '#9a6e17',
+                      gap: '10px',
+                      padding: '0.75rem 0.85rem',
+                      background: isOpen ? 'rgba(196, 150, 58, 0.12)' : 'transparent',
+                      border: 'none',
+                      cursor: 'pointer',
+                      textAlign: 'right',
                     }}
                   >
-                    {!course.has_access ? (
-                      <Lock size={15} />
-                    ) : lesson.type === 'video' ? (
-                      <PlayCircle size={17} />
-                    ) : lesson.type === 'drive' ? (
-                      <HardDrive size={16} />
-                    ) : (
-                      <FileText size={16} />
-                    )}
-                  </div>
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ fontSize: '0.88rem', fontWeight: 700, color: 'var(--navy-deep)', lineHeight: 1.4 }}>
-                      {idx + 1}. {lesson.title}
-                    </div>
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: '3px' }}>
-                      <span style={{ fontSize: '0.75rem', color: 'var(--muted)' }}>
-                        {lesson.type === 'video' ? 'فيديو يوتيوب' : lesson.type === 'drive' ? 'Google Drive' : 'ملف PDF'}
-                        {lesson.duration_label ? ` • ${lesson.duration_label}` : ''}
+                    <span style={{ color: '#9a6e17', display: 'flex' }}>{isOpen ? <FolderOpen size={19} /> : <Folder size={19} />}</span>
+                    <span style={{ flex: 1, minWidth: 0 }}>
+                      <span style={{ display: 'block', fontWeight: 800, fontSize: '0.92rem', color: 'var(--navy-deep)' }}>{group.title}</span>
+                      <span style={{ display: 'block', fontSize: '0.74rem', color: 'var(--muted)', marginTop: '1px' }}>
+                        {group.lessons.length} {group.lessons.length > 10 || group.lessons.length < 3 ? 'درس' : 'دروس'}
+                        {course.has_access && done > 0 ? ` • خلصت ${done}` : ''}
                       </span>
-                      {lesson.completed && <CheckCircle2 size={14} color="#15803d" />}
+                    </span>
+                    <ChevronDown size={17} color="var(--muted)" style={{ transform: isOpen ? 'rotate(180deg)' : 'none', transition: 'transform 0.2s ease' }} />
+                  </button>
+                  {isOpen && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem', padding: '0.55rem' }}>
+                      {group.lessons.map((lesson, idx) => renderLesson(lesson, idx + 1))}
                     </div>
-                  </div>
-                </button>
+                  )}
+                </div>
               );
             })}
           </div>
@@ -514,4 +579,9 @@ export default function CoursePlayerView({ courseId, user, onBack, onOpenLogin, 
       `}</style>
     </motion.div>
   );
+}
+
+// With no lesson selected inside any folder (e.g. locked course), open every folder so the outline is visible.
+function hasFoldersOpenDefault(groups, activeLesson) {
+  return groups.some((g) => g.title && g.lessons.some((l) => l.id === activeLesson?.id));
 }

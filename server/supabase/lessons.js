@@ -59,11 +59,66 @@ export function createLessonQueries({ supabase, storage }) {
             pdf_original_name: data.pdf_original_name || '',
             pdf_size: data.pdf_size || 0,
             sort_order: Number(maxRow?.sort_order || 0) + 1,
+            ...(data.section_id ? { section_id: data.section_id } : {}),
           })
           .select()
           .single(),
         'createLesson'
       );
+    },
+
+    // ---- Course folders (sections) ----
+    async getSection(sectionId) {
+      const { data, error } = await supabase.from('course_sections').select('*').eq('id', sectionId).maybeSingle();
+      if (error) return null;
+      return data || null;
+    },
+
+    async createSection(courseId, title) {
+      const { data: maxRow } = await supabase
+        .from('course_sections')
+        .select('sort_order')
+        .eq('course_id', courseId)
+        .order('sort_order', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      const { data, error } = await supabase
+        .from('course_sections')
+        .insert({ course_id: courseId, title, sort_order: Number(maxRow?.sort_order || 0) + 1 })
+        .select()
+        .single();
+      if (error) {
+        const err = new Error(`[Supabase createSection] ${error.message}`);
+        err.schemaMissing = /course_sections|section_id/.test(error.message);
+        throw err;
+      }
+      return data;
+    },
+
+    async renameSection(sectionId, title) {
+      assertOk(await supabase.from('course_sections').update({ title }).eq('id', sectionId), 'renameSection');
+    },
+
+    // The folder's lessons are kept — they move to "بدون فولدر"
+    async deleteSection(sectionId) {
+      assertOk(await supabase.from('lessons').update({ section_id: null }).eq('section_id', sectionId), 'deleteSection.lessons');
+      assertOk(await supabase.from('course_sections').delete().eq('id', sectionId), 'deleteSection');
+    },
+
+    async setSectionOrders(items) {
+      for (const { id, sort_order } of items) {
+        assertOk(await supabase.from('course_sections').update({ sort_order }).eq('id', id), 'setSectionOrders');
+      }
+    },
+
+    async setLessonSection(lessonId, sectionId, sortOrder) {
+      assertOk(await supabase.from('lessons').update({ section_id: sectionId || null, sort_order: sortOrder }).eq('id', lessonId), 'setLessonSection');
+    },
+
+    async setLessonOrders(items) {
+      for (const { id, sort_order } of items) {
+        assertOk(await supabase.from('lessons').update({ sort_order }).eq('id', id), 'setLessonOrders');
+      }
     },
 
     async deleteLesson(lessonId) {

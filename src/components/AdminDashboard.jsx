@@ -26,6 +26,10 @@ import {
   CheckCircle2,
   XCircle,
   Clock,
+  Folder,
+  FolderPlus,
+  ArrowUp,
+  ArrowDown,
 } from 'lucide-react';
 import Modal from './Modal';
 import AdminAnalytics from './AdminAnalytics';
@@ -77,6 +81,7 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
   const [pdfForm, setPdfForm] = useState({ title: '', description: '', file: null });
   const [driveForm, setDriveForm] = useState({ title: '', drive_url: '', duration_label: '', description: '' });
   const [lessonBusy, setLessonBusy] = useState(false);
+  const [targetSectionId, setTargetSectionId] = useState(''); // folder new lessons go into ('' = no folder)
 
   // Student management state
   const [studentSearch, setStudentSearch] = useState('');
@@ -131,6 +136,7 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
     try {
       const data = await apiRequest(`/api/courses/${cid}`);
       setCourseDetail(data.course);
+      setTargetSectionId((prev) => ((data.course.sections || []).some((sec) => String(sec.id) === String(prev)) ? prev : ''));
     } catch {
       setCourseDetail(null);
     }
@@ -257,7 +263,7 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
     try {
       await apiRequest(`/api/admin/courses/${selectedCourseId}/videos`, {
         method: 'POST',
-        body: JSON.stringify(videoForm),
+        body: JSON.stringify({ ...videoForm, section_id: targetSectionId || null }),
       });
       setVideoForm({ title: '', youtube_url: '', duration_label: '', description: '' });
       await loadSelectedCourse(selectedCourseId);
@@ -278,7 +284,7 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
     try {
       await apiRequest(`/api/admin/courses/${selectedCourseId}/drive`, {
         method: 'POST',
-        body: JSON.stringify(driveForm),
+        body: JSON.stringify({ ...driveForm, section_id: targetSectionId || null }),
       });
       setDriveForm({ title: '', drive_url: '', duration_label: '', description: '' });
       await loadSelectedCourse(selectedCourseId);
@@ -314,12 +320,14 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
             description: pdfForm.description,
             filename: target.filename,
             original_name: pdfForm.file.name,
+            section_id: targetSectionId || null,
           }),
         });
       } else {
         const fd = new FormData();
         fd.append('title', pdfForm.title);
         fd.append('description', pdfForm.description);
+        fd.append('section_id', targetSectionId || '');
         fd.append('file', pdfForm.file);
         await apiRequest(`/api/admin/courses/${selectedCourseId}/pdfs`, {
           method: 'POST',
@@ -339,6 +347,54 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
       setLessonBusy(false);
     }
   };
+
+  // ---- Folders inside the course ----
+  const refreshCourse = async () => {
+    await loadSelectedCourse(selectedCourseId);
+    await onCoursesChanged();
+  };
+
+  const runFolderAction = async (fn, okMessage) => {
+    try {
+      await fn();
+      await refreshCourse();
+      if (okMessage) showToast(okMessage);
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
+  const addSection = () => {
+    const title = window.prompt('اسم الفولدر الجديد (مثال: Chapter 5 أو Week 3)');
+    if (!title?.trim()) return;
+    runFolderAction(async () => {
+      const data = await apiRequest(`/api/admin/courses/${selectedCourseId}/sections`, { method: 'POST', body: JSON.stringify({ title }) });
+      setTargetSectionId(String(data.section.id));
+    }, `تم إنشاء فولدر "${title.trim()}" — الدروس الجديدة هتتضاف فيه`);
+  };
+
+  const renameSection = (sec) => {
+    const title = window.prompt('اسم الفولدر', sec.title);
+    if (!title?.trim() || title.trim() === sec.title) return;
+    runFolderAction(() => apiRequest(`/api/admin/sections/${sec.id}`, { method: 'PUT', body: JSON.stringify({ title }) }), 'تم تغيير اسم الفولدر');
+  };
+
+  const deleteSection = (sec) => {
+    if (!window.confirm(`حذف فولدر "${sec.title}"؟\nالدروس اللي جواه مش هتتمسح — هتتنقل لـ "بدون فولدر".`)) return;
+    runFolderAction(() => apiRequest(`/api/admin/sections/${sec.id}`, { method: 'DELETE' }), 'تم حذف الفولدر');
+  };
+
+  const moveSection = (sec, direction) =>
+    runFolderAction(() => apiRequest(`/api/admin/sections/${sec.id}/move`, { method: 'POST', body: JSON.stringify({ direction }) }));
+
+  const moveLesson = (lesson, direction) =>
+    runFolderAction(() => apiRequest(`/api/admin/lessons/${lesson.id}/move`, { method: 'POST', body: JSON.stringify({ direction }) }));
+
+  const setLessonFolder = (lesson, sectionId) =>
+    runFolderAction(
+      () => apiRequest(`/api/admin/lessons/${lesson.id}/section`, { method: 'PUT', body: JSON.stringify({ section_id: sectionId || null }) }),
+      'تم نقل الدرس'
+    );
 
   const deleteLesson = async (lessonId) => {
     if (!window.confirm('حذف هذا الدرس؟')) return;
@@ -770,6 +826,31 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
               </div>
             ) : (
               <>
+                <div
+                  className="classic-card"
+                  style={{ padding: '0.9rem 1.15rem', display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap', borderColor: 'rgba(196,150,58,0.55)' }}
+                >
+                  <Folder size={19} color="#9a6e17" />
+                  <span style={{ fontWeight: 800, color: 'var(--navy-deep)' }}>الدروس الجديدة هتتضاف في:</span>
+                  <select
+                    className="input"
+                    style={{ width: 'auto', minWidth: '200px', flex: '1 1 200px', maxWidth: '320px', paddingBlock: '0.45rem' }}
+                    value={targetSectionId}
+                    onChange={(e) => setTargetSectionId(e.target.value)}
+                  >
+                    <option value="">بدون فولدر</option>
+                    {(courseDetail.sections || []).map((sec) => (
+                      <option key={sec.id} value={String(sec.id)}>
+                        📁 {sec.title}
+                      </option>
+                    ))}
+                  </select>
+                  <button type="button" onClick={addSection} className="btn btn-gold btn-sm">
+                    <FolderPlus size={16} />
+                    <span>فولدر جديد</span>
+                  </button>
+                </div>
+
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '1rem' }}>
                   {/* Add YouTube Video Form */}
                   <form onSubmit={addVideoLesson} className="classic-card" style={{ padding: '1.15rem', display: 'flex', flexDirection: 'column', gap: '0.7rem' }}>
@@ -891,60 +972,129 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
                   </form>
                 </div>
 
-                {/* Lessons List */}
+                {/* Lessons List — grouped by folder */}
                 <div className="classic-card" style={{ padding: '1.15rem' }}>
                   <h3 className="font-classic" style={{ margin: '0 0 0.85rem', fontSize: '1.25rem', color: 'var(--navy-deep)' }}>
                     دروس: {courseDetail.title} ({courseDetail.lessons?.length || 0})
                   </h3>
-                  {courseDetail.lessons?.length === 0 ? (
+                  {courseDetail.lessons?.length === 0 && (courseDetail.sections || []).length === 0 ? (
                     <p style={{ color: 'var(--muted)', margin: 0 }}>لا توجد دروس بعد في هذا الكورس.</p>
                   ) : (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
-                      {courseDetail.lessons.map((l, idx) => (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
+                      {adminLessonGroups(courseDetail).map((group, gIdx, allGroups) => (
                         <div
-                          key={l.id}
-                          style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'space-between',
-                            gap: '10px',
-                            padding: '0.7rem 0.9rem',
-                            borderRadius: '12px',
-                            border: '1px solid var(--border-warm)',
-                            background: '#fffdf9',
-                          }}
+                          key={group.key}
+                          style={
+                            group.section
+                              ? { border: '1px solid rgba(196,150,58,0.45)', borderRadius: '14px', padding: '0.7rem', background: '#fffaf0' }
+                              : undefined
+                          }
                         >
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
-                            <span style={{ color: 'var(--navy-deep)' }}>
-                              {l.type === 'video' ? (
-                                <Video size={18} />
-                              ) : l.type === 'drive' ? (
-                                <HardDrive size={18} color="#166534" />
-                              ) : (
-                                <FileText size={18} color="#9a6e17" />
-                              )}
-                            </span>
-                            <div style={{ minWidth: 0 }}>
-                              <div style={{ fontWeight: 700, fontSize: '0.92rem', color: 'var(--navy-deep)' }}>
-                                {idx + 1}. {l.title}
-                              </div>
-                              <div style={{ fontSize: '0.78rem', color: 'var(--muted)' }}>
-                                {l.type === 'video' ? (
-                                  `YouTube ID: ${l.youtube_id}`
-                                ) : l.type === 'drive' ? (
-                                  <a href={l.drive_url} target="_blank" rel="noopener noreferrer" style={{ color: 'inherit' }}>
-                                    Google Drive ↗
-                                  </a>
-                                ) : (
-                                  l.pdf_original_name || 'PDF'
-                                )}{' '}
-                                • {l.duration_label}
-                              </div>
+                          {group.section && (
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '0.6rem', flexWrap: 'wrap' }}>
+                              <Folder size={18} color="#9a6e17" />
+                              <strong style={{ color: 'var(--navy-deep)', flex: 1, minWidth: '120px' }}>
+                                {group.section.title} <span style={{ color: 'var(--muted)', fontWeight: 600, fontSize: '0.8rem' }}>({group.lessons.length})</span>
+                              </strong>
+                              <button type="button" title="تحريك لفوق" style={iconBtn} disabled={gIdx === firstFolderIndex(allGroups)} onClick={() => moveSection(group.section, 'up')}>
+                                <ArrowUp size={14} />
+                              </button>
+                              <button type="button" title="تحريك لتحت" style={iconBtn} disabled={gIdx === allGroups.length - 1} onClick={() => moveSection(group.section, 'down')}>
+                                <ArrowDown size={14} />
+                              </button>
+                              <button type="button" title="تغيير الاسم" style={iconBtn} onClick={() => renameSection(group.section)}>
+                                <Edit3 size={14} />
+                              </button>
+                              <button type="button" title="حذف الفولدر" style={{ ...iconBtn, color: '#b91c1c' }} onClick={() => deleteSection(group.section)}>
+                                <Trash2 size={14} />
+                              </button>
                             </div>
-                          </div>
-                          <button type="button" onClick={() => deleteLesson(l.id)} className="btn btn-danger btn-sm">
-                            <Trash2 size={14} />
-                          </button>
+                          )}
+                          {!group.section && allGroups.some((g) => g.section) && group.lessons.length > 0 && (
+                            <div style={{ fontSize: '0.8rem', fontWeight: 800, color: 'var(--muted)', marginBottom: '0.45rem' }}>بدون فولدر</div>
+                          )}
+                          {group.lessons.length === 0 ? (
+                            group.section && (
+                              <p style={{ margin: 0, fontSize: '0.8rem', color: 'var(--muted)' }}>
+                                الفولدر فاضي — اختاره فوق في «الدروس الجديدة هتتضاف في» وضيف فيديوهات أو ملفات، أو انقل له دروس موجودة.
+                              </p>
+                            )
+                          ) : (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                              {group.lessons.map((l, idx) => (
+                                <div
+                                  key={l.id}
+                                  style={{
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'space-between',
+                                    gap: '10px',
+                                    flexWrap: 'wrap',
+                                    padding: '0.65rem 0.85rem',
+                                    borderRadius: '12px',
+                                    border: '1px solid var(--border-warm)',
+                                    background: '#fff',
+                                  }}
+                                >
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0, flex: '1 1 220px' }}>
+                                    <span style={{ color: 'var(--navy-deep)' }}>
+                                      {l.type === 'video' ? (
+                                        <Video size={18} />
+                                      ) : l.type === 'drive' ? (
+                                        <HardDrive size={18} color="#166534" />
+                                      ) : (
+                                        <FileText size={18} color="#9a6e17" />
+                                      )}
+                                    </span>
+                                    <div style={{ minWidth: 0 }}>
+                                      <div style={{ fontWeight: 700, fontSize: '0.92rem', color: 'var(--navy-deep)' }}>
+                                        {idx + 1}. {l.title}
+                                      </div>
+                                      <div style={{ fontSize: '0.78rem', color: 'var(--muted)' }}>
+                                        {l.type === 'video' ? (
+                                          `YouTube ID: ${l.youtube_id}`
+                                        ) : l.type === 'drive' ? (
+                                          <a href={l.drive_url} target="_blank" rel="noopener noreferrer" style={{ color: 'inherit' }}>
+                                            Google Drive ↗
+                                          </a>
+                                        ) : (
+                                          l.pdf_original_name || 'PDF'
+                                        )}{' '}
+                                        • {l.duration_label}
+                                      </div>
+                                    </div>
+                                  </div>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
+                                    {(courseDetail.sections || []).length > 0 && (
+                                      <select
+                                        className="input"
+                                        title="نقل لفولدر"
+                                        style={{ width: 'auto', maxWidth: '150px', padding: '0.3rem 0.5rem', fontSize: '0.78rem' }}
+                                        value={group.section ? String(group.section.id) : ''}
+                                        onChange={(e) => setLessonFolder(l, e.target.value)}
+                                      >
+                                        <option value="">بدون فولدر</option>
+                                        {courseDetail.sections.map((sec) => (
+                                          <option key={sec.id} value={String(sec.id)}>
+                                            📁 {sec.title}
+                                          </option>
+                                        ))}
+                                      </select>
+                                    )}
+                                    <button type="button" title="لفوق" style={iconBtn} disabled={idx === 0} onClick={() => moveLesson(l, 'up')}>
+                                      <ArrowUp size={14} />
+                                    </button>
+                                    <button type="button" title="لتحت" style={iconBtn} disabled={idx === group.lessons.length - 1} onClick={() => moveLesson(l, 'down')}>
+                                      <ArrowDown size={14} />
+                                    </button>
+                                    <button type="button" onClick={() => deleteLesson(l.id)} className="btn btn-danger btn-sm">
+                                      <Trash2 size={14} />
+                                    </button>
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          )}
                         </div>
                       ))}
                     </div>
@@ -1592,4 +1742,19 @@ function formatSignupDate(value) {
   const str = String(value);
   const date = new Date(str.includes('T') ? str : `${str.replace(' ', 'T')}Z`);
   return Number.isNaN(date.getTime()) ? str : date.toLocaleString('ar-EG');
+}
+
+// Admin view of a course's lessons: "بدون فولدر" first, then every folder (empty ones too, so they can be filled).
+function adminLessonGroups(course) {
+  const lessons = course?.lessons || [];
+  const sections = course?.sections || [];
+  const known = new Set(sections.map((sec) => Number(sec.id)));
+  return [
+    { key: 'none', section: null, lessons: lessons.filter((l) => !l.section_id || !known.has(Number(l.section_id))) },
+    ...sections.map((sec) => ({ key: `s${sec.id}`, section: sec, lessons: lessons.filter((l) => Number(l.section_id) === Number(sec.id)) })),
+  ];
+}
+
+function firstFolderIndex(groups) {
+  return groups.findIndex((g) => g.section);
 }

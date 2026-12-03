@@ -8,6 +8,7 @@ function lessonPreview(l) {
     type: l.type,
     duration_label: l.duration_label,
     sort_order: l.sort_order,
+    section_id: l.section_id ?? null,
   };
 }
 
@@ -120,7 +121,15 @@ export function createCourseQueries({ supabase, storage }) {
           : {}),
       }));
 
-      return { ...course, is_published: Boolean(course.is_published), has_access: hasAccess, lessons };
+      // Folders (empty list if schema.sql hasn't been re-run yet)
+      const { data: sections } = await supabase
+        .from('course_sections')
+        .select('id, title, sort_order')
+        .eq('course_id', courseId)
+        .order('sort_order', { ascending: true })
+        .order('id', { ascending: true });
+
+      return { ...course, is_published: Boolean(course.is_published), has_access: hasAccess, sections: sections || [], lessons };
     },
 
     async createCourse(data) {

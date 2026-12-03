@@ -37,7 +37,8 @@ function lessonsTableSql(name) {
       pdf_original_name TEXT DEFAULT '',
       pdf_size INTEGER DEFAULT 0,
       sort_order INTEGER NOT NULL DEFAULT 0,
-      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      section_id INTEGER REFERENCES course_sections(id) ON DELETE SET NULL
     );`;
 }
 
@@ -93,6 +94,15 @@ export function initDatabase() {
       cover_image TEXT DEFAULT '',
       price_label TEXT DEFAULT 'اطلب من المعلم',
       is_published INTEGER NOT NULL DEFAULT 1,
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    -- Folders inside a course ("Chapter 5", "Week 3"…) that group videos / PDFs / Drive links
+    CREATE TABLE IF NOT EXISTS course_sections (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      course_id INTEGER NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+      title TEXT NOT NULL,
       sort_order INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
@@ -166,6 +176,7 @@ export function initDatabase() {
   // Self-signup: new student accounts wait for the teacher's approval ('pending' | 'approved' | 'rejected')
   addColumnIfMissing('users', 'approval_status', "TEXT NOT NULL DEFAULT 'approved'");
   migrateLessonsTableForDrive();
+  addColumnIfMissing('lessons', 'section_id', 'INTEGER REFERENCES course_sections(id) ON DELETE SET NULL');
 
   const defaultSettings = {
     platform_name: 'زعبوله',

@@ -81,10 +81,27 @@ const uploadCover = multer({
   },
 });
 
+// Returns the list with `id` swapped one step up/down, or null if it can't move.
+function moveInList(list, id, direction) {
+  const i = list.findIndex((x) => Number(x.id) === Number(id));
+  const j = direction === 'up' ? i - 1 : direction === 'down' ? i + 1 : -1;
+  if (i < 0 || j < 0 || j >= list.length) return null;
+  const copy = [...list];
+  [copy[i], copy[j]] = [copy[j], copy[i]];
+  return copy;
+}
+
 const asyncHandler = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
 export function createApp(store) {
   const app = express();
+
+  // section_id from a request → null (no folder), the id (folder of this course), or false (invalid)
+  async function resolveSectionId(courseId, raw) {
+    if (raw === undefined || raw === null || raw === '' || Number(raw) === 0) return null;
+    const section = await store.getSection(Number(raw));
+    return section && Number(section.course_id) === Number(courseId) ? Number(section.id) : false;
+  }
 
   app.set('trust proxy', 1);
   app.use(cookieParser());
@@ -528,8 +545,12 @@ export function createApp(store) {
       if (!title) return res.status(400).json({ error: 'عنوان الفيديو مطلوب' });
       if (!youtube_id) return res.status(400).json({ error: 'رابط اليوتيوب غير صحيح — يرجى لصق رابط فيديو يوتيوب صالح' });
 
+      const section_id = await resolveSectionId(course_id, req.body?.section_id);
+      if (section_id === false) return res.status(400).json({ error: 'الفولدر غير موجود في هذا الكورس' });
+
       const lesson = await store.createLesson({
         course_id,
+        section_id,
         title,
         description: sanitizeText(req.body?.description, 1000),
         type: 'video',
@@ -554,10 +575,14 @@ export function createApp(store) {
         return res.status(400).json({ error: 'رابط Google Drive غير صحيح — الصق رابط ملف أو مجلد من درايف أو مستند Google' });
       }
 
+      const section_id = await resolveSectionId(course_id, req.body?.section_id);
+      if (section_id === false) return res.status(400).json({ error: 'الفولدر غير موجود في هذا الكورس' });
+
       const defaultLabel = { file: 'ملف من Google Drive', folder: 'مجلد Google Drive', doc: 'مستند Google' }[drive.kind];
       try {
         const lesson = await store.createLesson({
           course_id,
+          section_id,
           title,
           description: sanitizeText(req.body?.description, 1000),
           type: 'drive',
@@ -596,6 +621,8 @@ export function createApp(store) {
       const originalName = sanitizeText(req.body?.original_name, 200) || `${title}.pdf`;
       if (!title) return res.status(400).json({ error: 'عنوان ملف الـ PDF مطلوب' });
       if (!/^\d+-[a-z0-9]+\.pdf$/.test(filename)) return res.status(400).json({ error: 'اسم الملف غير صالح' });
+      const section_id = await resolveSectionId(course_id, req.body?.section_id);
+      if (section_id === false) return res.status(400).json({ error: 'الفولدر غير موجود في هذا الكورس' });
 
       const info = await store.getPdfFileInfo(filename);
       if (!info) return res.status(400).json({ error: 'لم يكتمل رفع الملف — حاول مرة أخرى' });
@@ -612,6 +639,7 @@ export function createApp(store) {
       const sizeLabel = sizeKb >= 1024 ? `${(sizeKb / 1024).toFixed(1)} MB` : `${sizeKb} KB`;
       const lesson = await store.createLesson({
         course_id,
+        section_id,
         title,
         description: sanitizeText(req.body?.description, 1000),
         type: 'pdf',
@@ -633,6 +661,8 @@ export function createApp(store) {
       const title = sanitizeText(req.body?.title, 160);
       if (!title) return res.status(400).json({ error: 'عنوان ملف الـ PDF مطلوب' });
       if (!req.file) return res.status(400).json({ error: 'يرجى اختيار ملف PDF للرفع' });
+      const section_id = await resolveSectionId(course_id, req.body?.section_id);
+      if (section_id === false) return res.status(400).json({ error: 'الفولدر غير موجود في هذا الكورس' });
 
       const originalName = Buffer.from(req.file.originalname, 'latin1').toString('utf8');
       const saved = await store.savePdfFile(req.file.buffer, originalName);
@@ -641,6 +671,7 @@ export function createApp(store) {
 
       const lesson = await store.createLesson({
         course_id,
+        section_id,
         title,
         description: sanitizeText(req.body?.description, 1000),
         type: 'pdf',
@@ -650,6 +681,98 @@ export function createApp(store) {
         pdf_size: saved.size,
       });
       res.status(201).json({ lesson });
+    })
+  );
+
+  // ---- Course folders (sections): "Chapter 5", "Week 3"… ----
+  app.post(
+    '/api/admin/courses/:id/sections',
+    requireAdmin,
+    asyncHandler(async (req, res) => {
+      const courseId = Number(req.params.id);
+      const title = sanitizeText(req.body?.title, 120);
+      if (!title) return res.status(400).json({ error: 'اسم الفولدر مطلوب' });
+      if (!(await store.getCourseDetail(courseId, req.user))) return res.status(404).json({ error: 'الكورس غير موجود' });
+      try {
+        res.status(201).json({ section: await store.createSection(courseId, title) });
+      } catch (err) {
+        if (err.schemaMissing) {
+          return res.status(503).json({ error: 'الفولدرات غير مفعّلة بعد — شغّل ملف supabase/schema.sql في Supabase SQL Editor' });
+        }
+        throw err;
+      }
+    })
+  );
+
+  app.put(
+    '/api/admin/sections/:id',
+    requireAdmin,
+    asyncHandler(async (req, res) => {
+      const title = sanitizeText(req.body?.title, 120);
+      if (!title) return res.status(400).json({ error: 'اسم الفولدر مطلوب' });
+      if (!(await store.getSection(Number(req.params.id)))) return res.status(404).json({ error: 'الفولدر غير موجود' });
+      await store.renameSection(Number(req.params.id), title);
+      res.json({ ok: true });
+    })
+  );
+
+  app.delete(
+    '/api/admin/sections/:id',
+    requireAdmin,
+    asyncHandler(async (req, res) => {
+      if (!(await store.getSection(Number(req.params.id)))) return res.status(404).json({ error: 'الفولدر غير موجود' });
+      await store.deleteSection(Number(req.params.id));
+      res.json({ ok: true });
+    })
+  );
+
+  // Move a folder up / down
+  app.post(
+    '/api/admin/sections/:id/move',
+    requireAdmin,
+    asyncHandler(async (req, res) => {
+      const section = await store.getSection(Number(req.params.id));
+      if (!section) return res.status(404).json({ error: 'الفولدر غير موجود' });
+      const course = await store.getCourseDetail(Number(section.course_id), req.user);
+      const ordered = moveInList(course.sections || [], section.id, req.body?.direction);
+      if (ordered) await store.setSectionOrders(ordered.map((s, i) => ({ id: s.id, sort_order: i + 1 })));
+      res.json({ ok: true });
+    })
+  );
+
+  // Put a lesson in a folder (section_id: null → "بدون فولدر"); it goes to the end of that folder
+  app.put(
+    '/api/admin/lessons/:id/section',
+    requireAdmin,
+    asyncHandler(async (req, res) => {
+      const { lesson } = await store.getLessonWithAccess(Number(req.params.id), req.user);
+      if (!lesson) return res.status(404).json({ error: 'الدرس غير موجود' });
+      const section_id = await resolveSectionId(Number(lesson.course_id), req.body?.section_id);
+      if (section_id === false) return res.status(400).json({ error: 'الفولدر غير موجود في هذا الكورس' });
+      const course = await store.getCourseDetail(Number(lesson.course_id), req.user);
+      const maxOrder = Math.max(0, ...course.lessons.map((l) => Number(l.sort_order) || 0));
+      await store.setLessonSection(lesson.id, section_id, maxOrder + 1);
+      res.json({ ok: true });
+    })
+  );
+
+  // Move a lesson up / down inside its folder
+  app.post(
+    '/api/admin/lessons/:id/move',
+    requireAdmin,
+    asyncHandler(async (req, res) => {
+      const { lesson } = await store.getLessonWithAccess(Number(req.params.id), req.user);
+      if (!lesson) return res.status(404).json({ error: 'الدرس غير موجود' });
+      const course = await store.getCourseDetail(Number(lesson.course_id), req.user);
+      const group = course.lessons.filter((l) => (l.section_id ?? null) === (lesson.section_id ?? null));
+      const ordered = moveInList(group, lesson.id, req.body?.direction);
+      if (ordered) {
+        // keep the folder's slots, just reorder who sits in them
+        const slots = group.map((l) => Number(l.sort_order) || 0).sort((a, b) => a - b);
+        const distinct = new Set(slots).size === slots.length;
+        await store.setLessonOrders(ordered.map((l, i) => ({ id: l.id, sort_order: distinct ? slots[i] : i + 1 })));
+      }
+      res.json({ ok: true });
     })
   );
 
