@@ -61,7 +61,7 @@ export function createStorageQueries({ supabase, bucket, coversBucket }) {
     },
 
     async saveCoverImage(buffer, filename, contentType) {
-      const { error } = await supabase.storage.from(coversBucket).upload(filename, buffer, { contentType, upsert: false });
+      const { error } = await supabase.storage.from(coversBucket).upload(filename, buffer, { contentType, upsert: false, cacheControl: '31536000' }) // unique names → cache for a year;
       if (error) throw new Error(`[Supabase saveCoverImage] ${error.message}`);
       return supabase.storage.from(coversBucket).getPublicUrl(filename).data.publicUrl;
     },

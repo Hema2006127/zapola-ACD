@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
   ArrowRight,
@@ -19,7 +19,7 @@ import {
   ChevronDown,
 } from 'lucide-react';
 import ProtectedVideoPlayer from './ProtectedVideoPlayer';
-import ProtectedPdfViewer from './ProtectedPdfViewer';
+const ProtectedPdfViewer = lazy(() => import('./ProtectedPdfViewer'));
 import DriveViewer, { DRIVE_KIND_LABEL, driveKind } from './DriveViewer';
 import { apiRequest } from '../lib/api';
 
@@ -381,12 +381,20 @@ export default function CoursePlayerView({ courseId, user, onBack, onOpenLogin, 
               ) : activeLesson.type === 'drive' ? (
                 <DriveViewer lessonId={activeLesson.id} title={activeLesson.title} embedUrl={activeLesson.drive_url || ''} />
               ) : (
-                <ProtectedPdfViewer
-                  lessonId={activeLesson.id}
-                  title={activeLesson.title}
-                  studentName={user?.full_name || 'طالب زعبوله'}
-                  username={user?.username || 'student'}
-                />
+                <Suspense
+                  fallback={
+                    <div className="classic-card" style={{ padding: '3rem', textAlign: 'center', color: 'var(--muted)' }}>
+                      جاري تجهيز قارئ الـ PDF...
+                    </div>
+                  }
+                >
+                  <ProtectedPdfViewer
+                    lessonId={activeLesson.id}
+                    title={activeLesson.title}
+                    studentName={user?.full_name || 'طالب زعبوله'}
+                    username={user?.username || 'student'}
+                  />
+                </Suspense>
               )}
 
               {/* Active Lesson Details & Controls */}

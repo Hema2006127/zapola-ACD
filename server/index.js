@@ -23,7 +23,9 @@ async function startServer() {
 
   // Serve the built frontend if dist/ exists (npm run build)
   if (fs.existsSync(DIST_DIR)) {
-    app.use(express.static(DIST_DIR));
+    // Hashed build files never change → cache for a year; index.html is always revalidated
+    app.use('/assets', express.static(path.join(DIST_DIR, 'assets'), { maxAge: '365d', immutable: true }));
+    app.use(express.static(DIST_DIR, { maxAge: '7d', setHeaders: (res, file) => file.endsWith('.html') && res.setHeader('Cache-Control', 'no-cache') }));
     app.get(/^(?!\/api\/).*/, (_req, res) => {
       res.sendFile(path.join(DIST_DIR, 'index.html'));
     });

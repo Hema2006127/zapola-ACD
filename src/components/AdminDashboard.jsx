@@ -34,6 +34,7 @@ import {
 import Modal from './Modal';
 import AdminAnalytics from './AdminAnalytics';
 import { apiRequest } from '../lib/api';
+import { compressImage } from '../lib/compressImage';
 
 function generatePassword(len = 8) {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
@@ -194,8 +195,10 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
   };
 
   const handleCoverUpload = async (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+    const picked = e.target.files?.[0];
+    if (!picked) return;
+    // Resize big photos in the browser first (faster upload, faster page for students)
+    const file = await compressImage(picked);
     // Hosting platforms reject bigger request bodies before they reach the server
     if (file.size > 4 * 1024 * 1024) {
       showToast('حجم صورة الغلاف يجب ألا يزيد عن 4 ميجا — صغّر الصورة وحاول مرة أخرى');

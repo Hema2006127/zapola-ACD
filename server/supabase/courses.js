@@ -31,22 +31,30 @@ async function isEnrolled(supabase, userId, courseId) {
   return Boolean(data);
 }
 
+// The catalog (courses, lessons, folders) is the same for every visitor and changes rarely,
+// so non-admin reads are kept in memory for a short time. Admin reads always hit the database,
+// and any admin change clears the cache (see clearCatalogCache in app.js).
+const CATALOG_TTL_MS = 60_000;
+
 export function createCourseQueries({ supabase, storage }) {
-  return {
-    async listCoursesWithSummary(user) {
-      const isAdmin = user?.role === 'admin';
-      let query = supabase.from('courses').select('*').order('sort_order', { ascending: true }).order('id', { ascending: false });
-      if (!isAdmin) query = query.eq('is_published', true);
-      const courses = assertOk(await query, 'listCoursesWithSummary.courses');
+  const cache = new Map();
+  async function cached(key, useCache, load) {
+    if (!useCache) return load();
+    const hit = cache.get(key);
+    if (hit && Date.now() - hit.at < CATALOG_TTL_MS) return hit.value;
+    const value = await load();
+    cache.set(key, { value, at: Date.now() });
+    return value;
+  }
 
-      const enrolledIds = new Set();
-      if (user?.role === 'student') {
-        const enrs = assertOk(await supabase.from('enrollments').select('course_id').eq('user_id', user.id), 'listCoursesWithSummary.enr');
-        for (const r of enrs) enrolledIds.add(Number(r.course_id));
-      }
-
-      // Never select youtube_id / drive_url / pdf_filename here — this list is public.
-      const lessons = await fetchAllRows(
+  // Courses + all lesson previews (no protected fields)
+  async function loadCatalog(isAdmin) {
+    let query = supabase.from('courses').select('*').order('sort_order', { ascending: true }).order('id', { ascending: false });
+    if (!isAdmin) query = query.eq('is_published', true);
+    // Never select youtube_id / drive_url / pdf_filename here — this list is public.
+    const [coursesRes, lessons] = await Promise.all([
+      query,
+      fetchAllRows(
         () =>
           supabase
             .from('lessons')
@@ -54,7 +62,46 @@ export function createCourseQueries({ supabase, storage }) {
             .order('sort_order', { ascending: true })
             .order('id', { ascending: true }),
         'listCoursesWithSummary.lessons'
-      );
+      ),
+    ]);
+    return { courses: assertOk(coursesRes, 'listCoursesWithSummary.courses'), lessons };
+  }
+
+  // One course with its full lesson rows and folders (filtered per user afterwards)
+  async function loadCourse(courseId) {
+    const [courseRes, lessonsRes, sectionsRes] = await Promise.all([
+      supabase.from('courses').select('*').eq('id', courseId).maybeSingle(),
+      supabase.from('lessons').select('*').eq('course_id', courseId).order('sort_order', { ascending: true }).order('id', { ascending: true }),
+      // Folders (empty list if schema.sql hasn't been re-run yet)
+      supabase
+        .from('course_sections')
+        .select('id, title, sort_order')
+        .eq('course_id', courseId)
+        .order('sort_order', { ascending: true })
+        .order('id', { ascending: true }),
+    ]);
+    if (courseRes.error) throw new Error(`[Supabase getCourseDetail] ${courseRes.error.message}`);
+    return {
+      course: courseRes.data || null,
+      lessons: assertOk(lessonsRes, 'getCourseDetail.lessons'),
+      sections: sectionsRes.error ? [] : sectionsRes.data || [],
+    };
+  }
+
+  return {
+    clearCatalogCache() {
+      cache.clear();
+    },
+
+    async listCoursesWithSummary(user) {
+      const isAdmin = user?.role === 'admin';
+      const [{ courses, lessons }, enrs] = await Promise.all([
+        cached('catalog', !isAdmin, () => loadCatalog(isAdmin)),
+        user?.role === 'student'
+          ? supabase.from('enrollments').select('course_id').eq('user_id', user.id).then((r) => assertOk(r, 'listCoursesWithSummary.enr'))
+          : [],
+      ]);
+      const enrolledIds = new Set(enrs.map((r) => Number(r.course_id)));
 
       const lessonsByCourse = new Map();
       for (const l of lessons) {
@@ -78,33 +125,24 @@ export function createCourseQueries({ supabase, storage }) {
     },
 
     async getCourseDetail(courseId, user) {
-      const { data: course, error } = await supabase.from('courses').select('*').eq('id', courseId).maybeSingle();
-      if (error) throw new Error(`[Supabase getCourseDetail] ${error.message}`);
-      if (!course) return null;
-
       const isAdmin = user?.role === 'admin';
+      const [{ course, lessons: lessonsRaw, sections }, enrolled, prog] = await Promise.all([
+        cached(`course:${courseId}`, !isAdmin, () => loadCourse(courseId)),
+        user?.role === 'student' ? isEnrolled(supabase, user.id, courseId) : false,
+        user
+          ? supabase
+              .from('lesson_progress')
+              .select('lesson_id')
+              .eq('user_id', user.id)
+              .eq('completed', true)
+              .then((r) => assertOk(r, 'getCourseDetail.progress'))
+          : [],
+      ]);
+      if (!course) return null;
       if (!course.is_published && !isAdmin) return null;
 
-      const hasAccess = isAdmin || (user?.role === 'student' && (await isEnrolled(supabase, user.id, courseId)));
-
-      const lessonsRaw = assertOk(
-        await supabase
-          .from('lessons')
-          .select('*')
-          .eq('course_id', courseId)
-          .order('sort_order', { ascending: true })
-          .order('id', { ascending: true }),
-        'getCourseDetail.lessons'
-      );
-
-      const completedSet = new Set();
-      if (user) {
-        const prog = assertOk(
-          await supabase.from('lesson_progress').select('lesson_id').eq('user_id', user.id).eq('completed', true),
-          'getCourseDetail.progress'
-        );
-        for (const r of prog) completedSet.add(Number(r.lesson_id));
-      }
+      const hasAccess = isAdmin || enrolled;
+      const completedSet = new Set(prog.map((r) => Number(r.lesson_id)));
 
       const lessons = lessonsRaw.map((l) => ({
         ...lessonPreview(l),
@@ -121,15 +159,7 @@ export function createCourseQueries({ supabase, storage }) {
           : {}),
       }));
 
-      // Folders (empty list if schema.sql hasn't been re-run yet)
-      const { data: sections } = await supabase
-        .from('course_sections')
-        .select('id, title, sort_order')
-        .eq('course_id', courseId)
-        .order('sort_order', { ascending: true })
-        .order('id', { ascending: true });
-
-      return { ...course, is_published: Boolean(course.is_published), has_access: hasAccess, sections: sections || [], lessons };
+      return { ...course, is_published: Boolean(course.is_published), has_access: hasAccess, sections, lessons };
     },
 
     async createCourse(data) {

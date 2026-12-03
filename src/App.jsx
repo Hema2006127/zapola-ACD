@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   GraduationCap,
@@ -19,14 +19,18 @@ import {
 import { apiRequest } from './lib/api';
 import LoginModal from './components/LoginModal';
 import SignupModal from './components/SignupModal';
-import CoursePlayerView from './components/CoursePlayerView';
-import AdminDashboard from './components/AdminDashboard';
+import { readCache, writeCache } from './lib/localCache';
+
+// Loaded only when opened — keeps the first page light (the PDF reader alone is ~1 MB)
+const CoursePlayerView = lazy(() => import('./components/CoursePlayerView'));
+const AdminDashboard = lazy(() => import('./components/AdminDashboard'));
 
 export default function App() {
   const [user, setUser] = useState(null);
-  const [courses, setCourses] = useState([]);
-  const [publicConfig, setPublicConfig] = useState({ platform_name: 'زعبوله', teacher_name: 'أ. زعبوله' });
-  const [loading, setLoading] = useState(true);
+  const [courses, setCourses] = useState(() => readCache('courses') || []);
+  const [publicConfig, setPublicConfig] = useState(() => readCache('config') || { platform_name: 'زعبوله', teacher_name: 'أ. زعبوله' });
+  // With a cached catalog the page shows immediately; fresh data replaces it a moment later
+  const [loading, setLoading] = useState(() => !readCache('courses'));
 
   const [view, setView] = useState('home'); // 'home' | 'course' | 'admin'
   const [activeCourseId, setActiveCourseId] = useState(null);
@@ -46,6 +50,8 @@ export default function App() {
       setUser(meRes.user);
       setPublicConfig(cfgRes);
       setCourses(crsRes.courses || []);
+      writeCache('config', cfgRes);
+      writeCache('courses', crsRes.courses || []);
     } catch (err) {
       console.error(err);
     } finally {
@@ -56,6 +62,7 @@ export default function App() {
   const refreshCourses = async () => {
     const crsRes = await apiRequest('/api/courses');
     setCourses(crsRes.courses || []);
+    writeCache('courses', crsRes.courses || []);
   };
 
   useEffect(() => {
@@ -318,6 +325,7 @@ export default function App() {
             جاري تحميل منصة زعبوله...
           </div>
         ) : view === 'admin' && user?.role === 'admin' ? (
+          <Suspense fallback={<PageLoading />}>
           <AdminDashboard
             courses={courses}
             publicConfig={publicConfig}
@@ -325,7 +333,9 @@ export default function App() {
             onConfigChanged={setPublicConfig}
             onPreviewCourse={openCourse}
           />
+          </Suspense>
         ) : view === 'course' && activeCourseId ? (
+          <Suspense fallback={<PageLoading />}>
           <CoursePlayerView
             courseId={activeCourseId}
             user={user}
@@ -336,6 +346,7 @@ export default function App() {
             onOpenLogin={() => setLoginOpen(true)}
             onOpenSignup={openSignup}
           />
+          </Suspense>
         ) : (
           /* HOME CATALOG VIEW */
           <div>
@@ -473,6 +484,8 @@ export default function App() {
                             <img
                               src={course.cover_image}
                               alt={course.title}
+                              loading="lazy"
+                              decoding="async"
                               style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
                             />
                             <div
@@ -740,6 +753,14 @@ export default function App() {
           }
         }
       `}</style>
+    </div>
+  );
+}
+
+function PageLoading() {
+  return (
+    <div className="container" style={{ paddingBlock: '4rem', textAlign: 'center', color: 'var(--muted)' }}>
+      جاري التحميل...
     </div>
   );
 }

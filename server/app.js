@@ -106,8 +106,15 @@ export function createApp(store) {
   app.set('trust proxy', 1);
   app.use(cookieParser());
   app.use(express.json({ limit: '2mb' }));
-  app.use('/api/covers', express.static(COVERS_DIR));
+  // Covers get unique file names, so browsers may keep them for a long time
+  app.use('/api/covers', express.static(COVERS_DIR, { maxAge: '365d', immutable: true }));
   app.use(attachUser(store));
+
+  // Any admin change (course, lesson, folder…) clears the server's catalog cache
+  app.use('/api/admin', (req, res, next) => {
+    if (req.method !== 'GET') res.on('finish', () => store.clearCatalogCache?.());
+    next();
+  });
 
   // Health & Public Config
   app.get('/api/health', (_req, res) => {
@@ -118,6 +125,8 @@ export function createApp(store) {
     '/api/public/config',
     asyncHandler(async (_req, res) => {
       const settings = await store.getPublicSettings();
+      // Same for everyone → the CDN may serve it for a minute (and a stale copy while refreshing)
+      res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=60, stale-while-revalidate=600');
       res.json({ ...settings, provider: store.provider });
     })
   );
