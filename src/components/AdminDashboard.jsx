@@ -79,7 +79,8 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
   const [selectedCourseId, setSelectedCourseId] = useState(null);
   const [courseDetail, setCourseDetail] = useState(null);
   const [videoForm, setVideoForm] = useState({ title: '', youtube_url: '', duration_label: '', description: '' });
-  const [pdfForm, setPdfForm] = useState({ title: '', description: '', file: null });
+  const [pdfForm, setPdfForm] = useState({ title: '', description: '', files: [] });
+  const [pdfProgress, setPdfProgress] = useState(''); // "جاري رفع 2 من 5"
   const [driveForm, setDriveForm] = useState({ title: '', drive_url: '', duration_label: '', description: '' });
   const [lessonBusy, setLessonBusy] = useState(false);
   const [targetSectionId, setTargetSectionId] = useState(''); // folder new lessons go into ('' = no folder)
@@ -301,52 +302,70 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
     }
   };
 
+  // Uploads one PDF and creates its lesson
+  const uploadOnePdf = async (file, title, description) => {
+    // Supabase: upload straight to Storage with a one-time signed link (no size limit from the
+    // hosting platform — Vercel caps requests at 4.5 MB). Local mode: classic multipart upload.
+    const target = await apiRequest(`/api/admin/courses/${selectedCourseId}/pdfs/upload-url`, { method: 'POST' });
+    if (target.direct) {
+      const put = await fetch(target.uploadUrl, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/pdf' },
+        body: file,
+      });
+      if (!put.ok) throw new Error('فشل رفع الملف إلى التخزين — حاول مرة أخرى');
+      await apiRequest(`/api/admin/courses/${selectedCourseId}/pdfs/register`, {
+        method: 'POST',
+        body: JSON.stringify({
+          title,
+          description,
+          filename: target.filename,
+          original_name: file.name,
+          section_id: targetSectionId || null,
+        }),
+      });
+    } else {
+      const fd = new FormData();
+      fd.append('title', title);
+      fd.append('description', description);
+      fd.append('section_id', targetSectionId || '');
+      fd.append('file', file);
+      await apiRequest(`/api/admin/courses/${selectedCourseId}/pdfs`, { method: 'POST', body: fd });
+    }
+  };
+
+  // One or many PDFs at once. Each lesson is titled with its file name (without ".pdf"),
+  // unless a single file is uploaded with a title typed in.
   const addPdfLesson = async (e) => {
     e.preventDefault();
-    if (!selectedCourseId || !pdfForm.file) return;
+    const files = pdfForm.files;
+    if (!selectedCourseId || files.length === 0) return;
     setLessonBusy(true);
+    const failed = [];
     try {
-      // Supabase: upload straight to Storage with a one-time signed link (no size limit from the
-      // hosting platform — Vercel caps requests at 4.5 MB). Local mode: classic multipart upload.
-      const target = await apiRequest(`/api/admin/courses/${selectedCourseId}/pdfs/upload-url`, { method: 'POST' });
-      if (target.direct) {
-        const put = await fetch(target.uploadUrl, {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/pdf' },
-          body: pdfForm.file,
-        });
-        if (!put.ok) throw new Error('فشل رفع الملف إلى التخزين — حاول مرة أخرى');
-        await apiRequest(`/api/admin/courses/${selectedCourseId}/pdfs/register`, {
-          method: 'POST',
-          body: JSON.stringify({
-            title: pdfForm.title,
-            description: pdfForm.description,
-            filename: target.filename,
-            original_name: pdfForm.file.name,
-            section_id: targetSectionId || null,
-          }),
-        });
-      } else {
-        const fd = new FormData();
-        fd.append('title', pdfForm.title);
-        fd.append('description', pdfForm.description);
-        fd.append('section_id', targetSectionId || '');
-        fd.append('file', pdfForm.file);
-        await apiRequest(`/api/admin/courses/${selectedCourseId}/pdfs`, {
-          method: 'POST',
-          body: fd,
-        });
+      for (let i = 0; i < files.length; i += 1) {
+        const file = files[i];
+        setPdfProgress(files.length > 1 ? `جاري رفع ${i + 1} من ${files.length}: ${file.name}` : `جاري رفع ${file.name}`);
+        const title = (files.length === 1 && pdfForm.title.trim()) || pdfTitleFromName(file.name);
+        try {
+          await uploadOnePdf(file, title, pdfForm.description);
+        } catch (err) {
+          failed.push(`${file.name} (${err.message})`);
+        }
       }
-      setPdfForm({ title: '', description: '', file: null });
+      setPdfForm({ title: '', description: '', files: [] });
       const fileInput = document.getElementById('zabola-pdf-upload');
       if (fileInput) fileInput.value = '';
       await loadSelectedCourse(selectedCourseId);
       await onCoursesChanged();
       await loadAdminData();
-      showToast('تم رفع ملف الـ PDF المحمي بنجاح');
+      const done = files.length - failed.length;
+      if (failed.length === 0) showToast(files.length > 1 ? `تم رفع ${done} ملفات PDF بنجاح` : 'تم رفع ملف الـ PDF المحمي بنجاح');
+      else showToast(`اترفع ${done} من ${files.length} — فشل: ${failed.join('، ')}`);
     } catch (err) {
       showToast(err.message);
     } finally {
+      setPdfProgress('');
       setLessonBusy(false);
     }
   };
@@ -904,22 +923,38 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
                       <span>رفع ملف PDF محمي</span>
                     </div>
                     <input
-                      type="text"
-                      className="input"
-                      placeholder="عنوان الملزمة أو الملف"
-                      value={pdfForm.title}
-                      onChange={(e) => setPdfForm({ ...pdfForm, title: e.target.value })}
-                      required
-                    />
-                    <input
                       id="zabola-pdf-upload"
                       type="file"
+                      multiple
                       accept="application/pdf,.pdf"
                       className="input"
                       style={{ padding: '0.5rem' }}
-                      onChange={(e) => setPdfForm({ ...pdfForm, file: e.target.files?.[0] || null })}
+                      onChange={(e) =>
+                        setPdfForm({
+                          ...pdfForm,
+                          // natural order: "ch2" before "ch10"
+                          files: [...(e.target.files || [])].sort((x, y) => x.name.localeCompare(y.name, undefined, { numeric: true })),
+                        })
+                      }
                       required
                     />
+                    {pdfForm.files.length === 1 && (
+                      <input
+                        type="text"
+                        className="input"
+                        placeholder={`العنوان (اختياري — لو سبته فاضي: ${pdfTitleFromName(pdfForm.files[0].name)})`}
+                        value={pdfForm.title}
+                        onChange={(e) => setPdfForm({ ...pdfForm, title: e.target.value })}
+                      />
+                    )}
+                    {pdfForm.files.length > 1 && (
+                      <div style={{ fontSize: '0.78rem', color: 'var(--muted)', background: 'var(--bg-ivory)', borderRadius: '10px', padding: '0.5rem 0.7rem', maxHeight: '120px', overflowY: 'auto' }}>
+                        <strong style={{ color: 'var(--navy-deep)' }}>{pdfForm.files.length} ملفات — كل ملف هياخد اسمه:</strong>
+                        {pdfForm.files.map((f) => (
+                          <div key={f.name + f.size}>• {pdfTitleFromName(f.name)}</div>
+                        ))}
+                      </div>
+                    )}
                     <input
                       type="text"
                       className="input"
@@ -927,9 +962,10 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
                       value={pdfForm.description}
                       onChange={(e) => setPdfForm({ ...pdfForm, description: e.target.value })}
                     />
+                    {pdfProgress && <div style={{ fontSize: '0.78rem', fontWeight: 700, color: '#163f34' }}>{pdfProgress}</div>}
                     <button type="submit" disabled={lessonBusy} className="btn btn-emerald btn-sm">
                       <Upload size={16} />
-                      <span>رفع وإضافة الـ PDF</span>
+                      <span>{pdfForm.files.length > 1 ? `رفع ${pdfForm.files.length} ملفات PDF` : 'رفع وإضافة الـ PDF'}</span>
                     </button>
                   </form>
 
@@ -1760,4 +1796,13 @@ function adminLessonGroups(course) {
 
 function firstFolderIndex(groups) {
   return groups.findIndex((g) => g.section);
+}
+
+// "co ch5 - summary.pdf" → "co ch5 - summary"
+function pdfTitleFromName(name) {
+  return String(name || '')
+    .replace(/\.pdf$/i, '')
+    .replace(/[_]+/g, ' ')
+    .trim()
+    .slice(0, 160) || 'ملف PDF';
 }
