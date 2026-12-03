@@ -8,7 +8,7 @@ import {
   CheckCircle2,
   Circle,
   ShieldCheck,
-  Sparkles,
+  UserPlus,
   ChevronRight,
   ChevronLeft,
   HardDrive,
@@ -18,7 +18,7 @@ import ProtectedPdfViewer from './ProtectedPdfViewer';
 import DriveViewer, { DRIVE_KIND_LABEL, driveKind } from './DriveViewer';
 import { apiRequest } from '../lib/api';
 
-export default function CoursePlayerView({ courseId, user, onBack, onOpenLogin, onOpenRequest }) {
+export default function CoursePlayerView({ courseId, user, onBack, onOpenLogin, onOpenSignup }) {
   const [course, setCourse] = useState(null);
   const [activeLessonId, setActiveLessonId] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -141,12 +141,12 @@ export default function CoursePlayerView({ courseId, user, onBack, onOpenLogin, 
             <ShieldCheck size={16} />
             <span>الاشتراك مُفعل • {user?.full_name}</span>
           </div>
-        ) : (
-          <button type="button" onClick={() => onOpenRequest(course.id)} className="btn btn-gold">
-            <Sparkles size={16} />
-            <span>اطلب من المعلم</span>
+        ) : !user ? (
+          <button type="button" onClick={onOpenSignup} className="btn btn-gold">
+            <UserPlus size={16} />
+            <span>إنشاء حساب</span>
           </button>
-        )}
+        ) : null}
       </div>
 
       {/* Main Responsive Workspace Grid */}
@@ -186,14 +186,16 @@ export default function CoursePlayerView({ courseId, user, onBack, onOpenLogin, 
               </h2>
               <p style={{ maxWidth: '500px', margin: '0 auto 1.5rem', color: 'rgba(255,255,255,0.82)', fontSize: '0.96rem' }}>
                 {user
-                  ? 'حسابك غير مشترك في هذا الكورس حالياً. يمكنك طلب تفعيل الكورس مباشرة من المعلم.'
-                  : 'لمشاهدة فيديوهات اليوتيوب المحمية وملفات الـ PDF، سجل الدخول بحسابك أو اطلب حساباً من المعلم.'}
+                  ? 'حسابك غير مشترك في هذا الكورس حالياً — المعلم هيفعّله لك قريباً.'
+                  : 'لمشاهدة الفيديوهات وملفات الـ PDF، سجّل الدخول بحسابك أو أنشئ حساب جديد.'}
               </p>
               <div style={{ display: 'flex', gap: '10px', justifyContent: 'center', flexWrap: 'wrap' }}>
-                <button type="button" onClick={() => onOpenRequest(course.id)} className="btn btn-gold">
-                  <Sparkles size={17} />
-                  <span>اطلب من المعلم</span>
-                </button>
+                {!user && (
+                  <button type="button" onClick={onOpenSignup} className="btn btn-gold">
+                    <UserPlus size={17} />
+                    <span>إنشاء حساب جديد</span>
+                  </button>
+                )}
                 {!user && (
                   <button
                     type="button"
@@ -362,7 +364,7 @@ export default function CoursePlayerView({ courseId, user, onBack, onOpenLogin, 
                   type="button"
                   onClick={() => {
                     if (course.has_access) setActiveLessonId(lesson.id);
-                    else onOpenRequest(course.id);
+                    else if (!user) onOpenLogin();
                   }}
                   style={{
                     width: '100%',

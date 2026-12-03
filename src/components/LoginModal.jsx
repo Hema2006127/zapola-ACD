@@ -3,7 +3,7 @@ import { Lock, User, KeyRound, Eye, EyeOff, ArrowLeft, Info, UserPlus } from 'lu
 import Modal from './Modal';
 import { apiRequest } from '../lib/api';
 
-export default function LoginModal({ open, onClose, onSuccess, onOpenRequest, onOpenSignup }) {
+export default function LoginModal({ open, onClose, onSuccess, onOpenSignup }) {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [showPass, setShowPass] = useState(false);
@@ -148,17 +148,7 @@ export default function LoginModal({ open, onClose, onSuccess, onOpenRequest, on
               className="btn btn-gold btn-sm"
             >
               <UserPlus size={15} />
-              <span>إنشاء حساب</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                onClose();
-                onOpenRequest();
-              }}
-              className="btn btn-outline btn-sm"
-            >
-              <span>اطلب من المعلم</span>
+              <span>إنشاء حساب جديد</span>
               <ArrowLeft size={15} />
             </button>
           </div>

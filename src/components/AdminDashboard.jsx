@@ -52,7 +52,6 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
   const [tab, setTab] = useState('courses');
   const [stats, setStats] = useState({ students: 0, courses: 0, lessons: 0, pendingRequests: 0, provider: 'sqlite' });
   const [students, setStudents] = useState([]);
-  const [requests, setRequests] = useState([]);
   const [toast, setToast] = useState('');
 
   // Course management state
@@ -110,14 +109,9 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
 
   const loadAdminData = async () => {
     try {
-      const [ov, st, rq] = await Promise.all([
-        apiRequest('/api/admin/overview'),
-        apiRequest('/api/admin/students'),
-        apiRequest('/api/admin/requests'),
-      ]);
+      const [ov, st] = await Promise.all([apiRequest('/api/admin/overview'), apiRequest('/api/admin/students')]);
       setStats(ov.stats);
       setStudents(st.students);
-      setRequests(rq.requests);
     } catch (err) {
       showToast(err.message);
     }
@@ -417,12 +411,6 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
           method: 'POST',
           body: JSON.stringify(studentForm),
         });
-        if (studentForm.fromRequestId) {
-          await apiRequest(`/api/admin/requests/${studentForm.fromRequestId}`, {
-            method: 'PATCH',
-            body: JSON.stringify({ status: 'approved' }),
-          });
-        }
         setShareCreds({
           full_name: studentForm.full_name,
           username: studentForm.username,
@@ -480,28 +468,6 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
     await navigator.clipboard.writeText(buildCredentialsMessage(shareCreds));
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
-  };
-
-  const updateRequestStatus = async (id, status) => {
-    try {
-      await apiRequest(`/api/admin/requests/${id}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ status }),
-      });
-      await loadAdminData();
-      showToast('تم تحديث حالة الطلب');
-    } catch (err) {
-      showToast(err.message);
-    }
-  };
-
-  const deleteRequest = async (id) => {
-    try {
-      await apiRequest(`/api/admin/requests/${id}`, { method: 'DELETE' });
-      await loadAdminData();
-    } catch (err) {
-      showToast(err.message);
-    }
   };
 
   const saveSettings = async (e) => {
@@ -652,7 +618,7 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
         <KpiCard icon={<BookOpen size={20} />} label="إجمالي الكورسات" value={stats.courses} accent="#122338" />
         <KpiCard icon={<Video size={20} />} label="الدروس والملفات" value={stats.lessons} accent="#163f34" />
         <KpiCard icon={<Users size={20} />} label="حسابات الطلاب" value={stats.students} accent="#5c4022" />
-        <KpiCard icon={<Inbox size={20} />} label="طلبات معلقة" value={stats.pendingRequests} accent="#c4963a" />
+        <KpiCard icon={<Inbox size={20} />} label="حسابات بانتظار الموافقة" value={pendingCount} accent="#c4963a" />
       </div>
 
       {pendingCount > 0 && (
@@ -694,12 +660,6 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
           label={pendingCount > 0 ? `حسابات الطلاب (${pendingCount} جديد)` : 'حسابات الطلاب'}
         />
         <TabButton active={tab === 'analytics'} onClick={() => setTab('analytics')} icon={<BarChart3 size={17} />} label="الإحصائيات والمشاهدات" />
-        <TabButton
-          active={tab === 'requests'}
-          onClick={() => setTab('requests')}
-          icon={<Inbox size={17} />}
-          label={`طلبات المعلم (${stats.pendingRequests})`}
-        />
         <TabButton active={tab === 'settings'} onClick={() => setTab('settings')} icon={<Settings size={17} />} label="الإعدادات و Supabase" />
       </div>
 
@@ -1116,79 +1076,6 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
         </div>
       )}
 
-      {/* TAB 3: REQUESTS ("اطلب من المعلم") */}
-      {tab === 'requests' && (
-        <div className="classic-card" style={{ padding: '1.25rem' }}>
-          <h2 className="font-classic" style={{ margin: '0 0 1rem', fontSize: '1.35rem', color: 'var(--navy-deep)' }}>
-            طلبات الاشتراك الواردة ("اطلب من المعلم")
-          </h2>
-          {requests.length === 0 ? (
-            <p style={{ color: 'var(--muted)', textAlign: 'center', padding: '2rem 0' }}>لا توجد طلبات حالياً.</p>
-          ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-              {requests.map((r) => (
-                <div
-                  key={r.id}
-                  style={{
-                    border: '1px solid var(--border-warm)',
-                    borderRadius: '14px',
-                    padding: '1rem',
-                    background: r.status === 'pending' ? '#fffcf4' : '#fff',
-                    display: 'flex',
-                    flexWrap: 'wrap',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: '12px',
-                  }}
-                >
-                  <div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                      <strong style={{ color: 'var(--navy-deep)', fontSize: '1rem' }}>{r.student_name}</strong>
-                      <span style={{ fontSize: '0.84rem', color: 'var(--muted)' }}>📱 {r.phone}</span>
-                      <span
-                        style={{
-                          fontSize: '0.74rem',
-                          fontWeight: 700,
-                          padding: '2px 9px',
-                          borderRadius: '999px',
-                          background: r.status === 'pending' ? '#fef3c7' : r.status === 'approved' ? '#ecfdf5' : '#fef2f2',
-                          color: r.status === 'pending' ? '#92400e' : r.status === 'approved' ? '#166534' : '#b91c1c',
-                        }}
-                      >
-                        {r.status === 'pending' ? 'قيد الانتظار' : r.status === 'approved' ? 'تم القبول' : 'مرفوض'}
-                      </span>
-                    </div>
-                    {r.course_title && (
-                      <div style={{ fontSize: '0.84rem', color: 'var(--emerald-deep)', fontWeight: 700, marginTop: '3px' }}>
-                        الكورس المطلوب: {r.course_title}
-                      </div>
-                    )}
-                    {r.message && <p style={{ margin: '0.3rem 0 0', fontSize: '0.85rem', color: 'var(--muted)' }}>{r.message}</p>}
-                  </div>
-
-                  <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-                    {r.status === 'pending' && (
-                      <button type="button" onClick={() => openCreateStudent(r)} className="btn btn-gold btn-sm">
-                        <UserPlus size={15} />
-                        <span>قبول وإنشاء حساب</span>
-                      </button>
-                    )}
-                    {r.status === 'pending' && (
-                      <button type="button" onClick={() => updateRequestStatus(r.id, 'rejected')} className="btn btn-outline btn-sm">
-                        رفض
-                      </button>
-                    )}
-                    <button type="button" onClick={() => deleteRequest(r.id)} className="btn btn-danger btn-sm">
-                      <Trash2 size={14} />
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
-
       {/* TAB 4: SETTINGS & SUPABASE INFO */}
       {tab === 'settings' && (
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '1.1rem' }}>
@@ -1234,15 +1121,6 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
                   onChange={(e) => setSettingsForm({ ...settingsForm, teacher_phone: e.target.value })}
                 />
               </div>
-            </div>
-            <div>
-              <label className="field-label">رسالة نافذة "اطلب من المعلم"</label>
-              <textarea
-                className="input"
-                rows={2}
-                value={settingsForm.request_banner_text || ''}
-                onChange={(e) => setSettingsForm({ ...settingsForm, request_banner_text: e.target.value })}
-              />
             </div>
             <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontSize: '0.9rem', fontWeight: 700 }}>
               <input

@@ -4,7 +4,6 @@ import {
   GraduationCap,
   Video,
   FileText,
-  Sparkles,
   LogIn,
   UserPlus,
   LogOut,
@@ -19,7 +18,6 @@ import {
 } from 'lucide-react';
 import { apiRequest } from './lib/api';
 import LoginModal from './components/LoginModal';
-import RequestFromTeacherModal from './components/RequestFromTeacherModal';
 import SignupModal from './components/SignupModal';
 import CoursePlayerView from './components/CoursePlayerView';
 import AdminDashboard from './components/AdminDashboard';
@@ -36,7 +34,6 @@ export default function App() {
 
   const [loginOpen, setLoginOpen] = useState(false);
   const [signupOpen, setSignupOpen] = useState(false);
-  const [requestModal, setRequestModal] = useState({ open: false, courseId: '' });
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const fetchAll = async () => {
@@ -88,8 +85,8 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const openRequest = (courseId = '') => {
-    setRequestModal({ open: true, courseId: courseId ? String(courseId) : '' });
+  const openSignup = () => {
+    setSignupOpen(true);
     setMobileMenuOpen(false);
   };
 
@@ -172,13 +169,6 @@ export default function App() {
               <BookOpen size={16} />
               <span>الكورسات</span>
             </button>
-
-            {(!user || user.role === 'student') && (
-              <button type="button" onClick={() => openRequest('')} className="btn btn-gold btn-sm">
-                <Sparkles size={15} />
-                <span>اطلب من المعلم</span>
-              </button>
-            )}
 
             {user?.role === 'admin' && (
               <button
@@ -268,10 +258,6 @@ export default function App() {
                   <BookOpen size={16} />
                   <span>الكورسات</span>
                 </button>
-                <button type="button" onClick={() => openRequest('')} className="btn btn-gold" style={{ width: '100%' }}>
-                  <Sparkles size={16} />
-                  <span>اطلب من المعلم</span>
-                </button>
                 {user?.role === 'admin' && (
                   <button
                     type="button"
@@ -348,7 +334,7 @@ export default function App() {
               setActiveCourseId(null);
             }}
             onOpenLogin={() => setLoginOpen(true)}
-            onOpenRequest={(cid) => openRequest(cid)}
+            onOpenSignup={openSignup}
           />
         ) : (
           /* HOME CATALOG VIEW */
@@ -400,10 +386,6 @@ export default function App() {
                       <Play size={17} />
                       <span>تصفح الكورسات</span>
                     </a>
-                    <button type="button" onClick={() => openRequest('')} className="btn btn-gold">
-                      <Sparkles size={17} />
-                      <span>اطلب من المعلم</span>
-                    </button>
                     {!user && (
                       <button type="button" onClick={() => setLoginOpen(true)} className="btn btn-outline">
                         <LogIn size={17} />
@@ -411,7 +393,7 @@ export default function App() {
                       </button>
                     )}
                     {!user && (
-                      <button type="button" onClick={() => setSignupOpen(true)} className="btn btn-outline">
+                      <button type="button" onClick={() => setSignupOpen(true)} className="btn btn-gold">
                         <UserPlus size={17} />
                         <span>إنشاء حساب</span>
                       </button>
@@ -438,7 +420,7 @@ export default function App() {
                     الكورسات التعليمية المتاحة
                   </h2>
                   <p style={{ margin: '0.15rem 0 0', fontSize: '0.9rem', color: 'var(--muted)' }}>
-                    اختر الكورس للاطلاع على منهج الفيديوهات والملفات، أو اطلب الاشتراك من المعلم
+                    اختر الكورس للاطلاع على منهج الفيديوهات والملفات
                   </p>
                 </div>
 
@@ -668,11 +650,13 @@ export default function App() {
                           </button>
                         ) : (
                           <>
-                            <button type="button" onClick={() => openRequest(course.id)} className="btn btn-gold" style={{ flex: 1 }}>
-                              <Sparkles size={15} />
-                              <span>اطلب من المعلم</span>
-                            </button>
-                            <button type="button" onClick={() => openCourse(course.id)} className="btn btn-outline">
+                            {!user && (
+                              <button type="button" onClick={openSignup} className="btn btn-gold" style={{ flex: 1 }}>
+                                <UserPlus size={15} />
+                                <span>إنشاء حساب</span>
+                              </button>
+                            )}
+                            <button type="button" onClick={() => openCourse(course.id)} className="btn btn-outline" style={{ flex: user ? 1 : undefined }}>
                               المحتوى
                             </button>
                           </>
@@ -713,9 +697,11 @@ export default function App() {
             </strong>{' '}
             — جميع الفيديوهات والملفات محمية ومخصصة للطلاب المشتركين فقط.
           </div>
-          <button type="button" onClick={() => openRequest('')} className="btn btn-gold btn-sm">
-            اطلب من المعلم
-          </button>
+          {!user && (
+            <button type="button" onClick={openSignup} className="btn btn-gold btn-sm">
+              إنشاء حساب
+            </button>
+          )}
         </div>
       </footer>
 
@@ -724,19 +710,11 @@ export default function App() {
         open={loginOpen}
         onClose={() => setLoginOpen(false)}
         onSuccess={handleLoginSuccess}
-        onOpenRequest={() => openRequest('')}
         onOpenSignup={() => setSignupOpen(true)}
       />
 
       <SignupModal open={signupOpen} onClose={() => setSignupOpen(false)} onOpenLogin={() => setLoginOpen(true)} courses={courses} />
 
-      <RequestFromTeacherModal
-        open={requestModal.open}
-        onClose={() => setRequestModal({ open: false, courseId: '' })}
-        courses={courses}
-        selectedCourseId={requestModal.courseId}
-        publicConfig={publicConfig}
-      />
 
       <style>{`
         .mobile-menu-btn {
