@@ -67,6 +67,37 @@ function migrateLessonsTableForDrive() {
     db.exec('PRAGMA foreign_keys = ON;');
   }
 }
+// Same idea for the users table: older databases only allow role IN ('admin', 'student');
+// rebuild it once (keeping every column and row) so assistant ("editor") accounts can exist.
+function migrateUsersForEditorRole() {
+  const row = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'users'").get();
+  if (!row || row.sql.includes("'editor'")) return;
+  const newSql = row.sql
+    .replace(/^CREATE TABLE\s+("?users"?)/i, 'CREATE TABLE users_new')
+    .replace(/CHECK\s*\(\s*role IN \('admin', 'student'\)\s*\)/, "CHECK(role IN ('admin', 'student', 'editor'))");
+  if (!newSql.includes("'editor'")) throw new Error('[DB] could not upgrade the users table role check');
+  const cols = db
+    .prepare('PRAGMA table_info(users)')
+    .all()
+    .map((c) => c.name)
+    .join(', ');
+  db.exec('PRAGMA foreign_keys = OFF;');
+  try {
+    db.exec('BEGIN');
+    db.exec('DROP TABLE IF EXISTS users_new;');
+    db.exec(newSql);
+    db.exec(`INSERT INTO users_new (${cols}) SELECT ${cols} FROM users;`);
+    db.exec('DROP TABLE users;');
+    db.exec('ALTER TABLE users_new RENAME TO users;');
+    db.exec('COMMIT');
+    console.log('[DB] Upgraded users table to allow assistant (editor) accounts.');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  } finally {
+    db.exec('PRAGMA foreign_keys = ON;');
+  }
+}
 
 export function initDatabase() {
   db.exec(`
@@ -76,7 +107,7 @@ export function initDatabase() {
       username TEXT NOT NULL UNIQUE,
       phone TEXT DEFAULT '',
       password_hash TEXT NOT NULL,
-      role TEXT NOT NULL CHECK(role IN ('admin', 'student')) DEFAULT 'student',
+      role TEXT NOT NULL CHECK(role IN ('admin', 'student', 'editor')) DEFAULT 'student',
       is_active INTEGER NOT NULL DEFAULT 1,
       session_version INTEGER NOT NULL DEFAULT 1,
       notes TEXT DEFAULT '',
@@ -196,6 +227,7 @@ export function initDatabase() {
   addColumnIfMissing('users', 'last_login_at', 'TEXT');
   // Self-signup: new student accounts wait for the teacher's approval ('pending' | 'approved' | 'rejected')
   addColumnIfMissing('users', 'approval_status', "TEXT NOT NULL DEFAULT 'approved'");
+  migrateUsersForEditorRole();
   migrateLessonsTableForDrive();
   addColumnIfMissing('lessons', 'section_id', 'INTEGER REFERENCES course_sections(id) ON DELETE SET NULL');
 

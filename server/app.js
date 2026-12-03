@@ -7,7 +7,7 @@ import express from 'express';
 import cookieParser from 'cookie-parser';
 import bcrypt from 'bcryptjs';
 import multer from 'multer';
-import { AUTH_COOKIE_NAME, attachUser, authCookieOptions, requireAdmin, requireAuth, signAuthToken } from './auth.js';
+import { AUTH_COOKIE_NAME, attachUser, authCookieOptions, requireAdmin, requireAuth, requireStaff, signAuthToken } from './auth.js';
 import { extractYouTubeId, parseGoogleDriveUrl, sanitizeText } from './utils.js';
 import { DEFAULT_ADMIN_PASSWORD, MIN_PASSWORD_LENGTH } from './config.js';
 import { createRateLimiter } from './rateLimit.js';
@@ -583,7 +583,7 @@ export function createApp(store) {
 
   app.post(
     '/api/admin/courses/:id/videos',
-    requireAdmin,
+    requireStaff,
     asyncHandler(async (req, res) => {
       const course_id = Number(req.params.id);
       const title = sanitizeText(req.body?.title, 160);
@@ -612,7 +612,7 @@ export function createApp(store) {
   // Google Drive lesson: any Drive file (video / PDF / image…), folder, or Google Docs/Sheets/Slides/Forms link
   app.post(
     '/api/admin/courses/:id/drive',
-    requireAdmin,
+    requireStaff,
     asyncHandler(async (req, res) => {
       const course_id = Number(req.params.id);
       const title = sanitizeText(req.body?.title, 160);
@@ -651,7 +651,7 @@ export function createApp(store) {
   // { direct: false } means local mode — the dashboard then uses the multipart route below.
   app.post(
     '/api/admin/courses/:id/pdfs/upload-url',
-    requireAdmin,
+    requireStaff,
     asyncHandler(async (_req, res) => {
       const target = await store.createPdfUploadUrl();
       res.json(target ? { direct: true, ...target } : { direct: false });
@@ -661,7 +661,7 @@ export function createApp(store) {
   // Large-PDF upload, step 2: after the browser PUT the file to Storage, create the lesson.
   app.post(
     '/api/admin/courses/:id/pdfs/register',
-    requireAdmin,
+    requireStaff,
     asyncHandler(async (req, res) => {
       const course_id = Number(req.params.id);
       const title = sanitizeText(req.body?.title, 160);
@@ -702,7 +702,7 @@ export function createApp(store) {
 
   app.post(
     '/api/admin/courses/:id/pdfs',
-    requireAdmin,
+    requireStaff,
     upload.single('file'),
     asyncHandler(async (req, res) => {
       const course_id = Number(req.params.id);
@@ -735,7 +735,7 @@ export function createApp(store) {
   // ---- Course folders (sections): "Chapter 5", "Week 3"… ----
   app.post(
     '/api/admin/courses/:id/sections',
-    requireAdmin,
+    requireStaff,
     asyncHandler(async (req, res) => {
       const courseId = Number(req.params.id);
       const title = sanitizeText(req.body?.title, 120);
@@ -992,6 +992,79 @@ export function createApp(store) {
     requireAdmin,
     asyncHandler(async (req, res) => {
       await store.deleteRequest(Number(req.params.id));
+      res.json({ ok: true });
+    })
+  );
+
+  // ==================== ASSISTANT ACCOUNTS (role "editor") ====================
+  // Only the admin creates them. An assistant can open every course and add videos, Drive links,
+  // PDFs and folders — no deleting, no editing courses, no students, no settings.
+  app.get(
+    '/api/admin/editors',
+    requireAdmin,
+    asyncHandler(async (_req, res) => {
+      try {
+        res.json({ editors: await store.listEditors() });
+      } catch (err) {
+        res.json({ editors: [], detail: err.message });
+      }
+    })
+  );
+
+  app.post(
+    '/api/admin/editors',
+    requireAdmin,
+    asyncHandler(async (req, res) => {
+      const full_name = sanitizeText(req.body?.full_name, 120);
+      const username = sanitizeText(req.body?.username, 80).replace(/\s+/g, '');
+      const phone = sanitizeText(req.body?.phone, 40);
+      const password = String(req.body?.password || '');
+      if (!full_name) return res.status(400).json({ error: 'اكتب اسم المساعد' });
+      if (!USERNAME_RE.test(username)) {
+        return res.status(400).json({ error: 'اسم المستخدم من 3 إلى 30 حرف إنجليزي أو أرقام (بدون مسافات)' });
+      }
+      if (password.length < MIN_PASSWORD_LENGTH) {
+        return res.status(400).json({ error: `كلمة المرور يجب أن تكون ${MIN_PASSWORD_LENGTH} أحرف على الأقل` });
+      }
+      if (await store.findUserByUsername(username)) return res.status(409).json({ error: 'اسم المستخدم ده مستخدم قبل كده' });
+      try {
+        res.status(201).json({ editor: await store.createEditor({ full_name, username, phone, password }) });
+      } catch (err) {
+        if (err.schemaMissing) {
+          return res.status(503).json({ error: 'حسابات المساعدين مش مفعّلة لسه — شغّل ملف supabase/schema.sql في Supabase SQL Editor' });
+        }
+        if (/duplicate|unique/i.test(err.message)) return res.status(409).json({ error: 'اسم المستخدم ده مستخدم قبل كده' });
+        throw err;
+      }
+    })
+  );
+
+  app.put(
+    '/api/admin/editors/:id',
+    requireAdmin,
+    asyncHandler(async (req, res) => {
+      const full_name = sanitizeText(req.body?.full_name, 120);
+      const password = req.body?.password ? String(req.body.password) : '';
+      if (!full_name) return res.status(400).json({ error: 'اكتب اسم المساعد' });
+      if (password && password.length < MIN_PASSWORD_LENGTH) {
+        return res.status(400).json({ error: `كلمة المرور يجب أن تكون ${MIN_PASSWORD_LENGTH} أحرف على الأقل` });
+      }
+      const ok = await store.updateEditor(Number(req.params.id), {
+        full_name,
+        phone: sanitizeText(req.body?.phone, 40),
+        is_active: req.body?.is_active !== false,
+        password: password || undefined,
+      });
+      if (!ok) return res.status(404).json({ error: 'الحساب غير موجود' });
+      res.json({ ok: true });
+    })
+  );
+
+  app.delete(
+    '/api/admin/editors/:id',
+    requireAdmin,
+    asyncHandler(async (req, res) => {
+      if (!(await store.deleteEditor(Number(req.params.id)))) return res.status(404).json({ error: 'الحساب غير موجود' });
       res.json({ ok: true });
     })
   );

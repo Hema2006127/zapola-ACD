@@ -128,5 +128,46 @@ export function createStudentQueries({ supabase }) {
     async deleteStudent(studentId) {
       assertOk(await supabase.from('users').delete().eq('id', studentId).eq('role', 'student'), 'deleteStudent');
     },
+
+    // ---- Assistant accounts (role 'editor'): only add content ----
+    async listEditors() {
+      return assertOk(await supabase.from('users').select('*').eq('role', 'editor').order('id', { ascending: false }), 'listEditors')
+        .map(withoutSecrets)
+        .map((u) => ({ ...u, is_active: Boolean(u.is_active) }));
+    },
+
+    async createEditor({ full_name, username, phone, password }) {
+      const { data, error } = await supabase
+        .from('users')
+        .insert({ full_name, username, phone: phone || '', password_hash: await bcrypt.hash(password, 10), role: 'editor', is_active: true, notes: '' })
+        .select('id, full_name, username, phone, is_active')
+        .single();
+      if (error) {
+        const err = new Error(`[Supabase createEditor] ${error.message}`);
+        // users_role_check still only allows admin/student → schema.sql hasn't been re-run
+        err.schemaMissing = /users_role_check|check constraint/i.test(error.message);
+        throw err;
+      }
+      return data;
+    },
+
+    // Deactivating or changing the password signs the assistant out everywhere
+    async updateEditor(id, { full_name, phone, is_active, password }) {
+      const existing = assertOk(
+        await supabase.from('users').select('id, session_version').eq('id', id).eq('role', 'editor').maybeSingle(),
+        'updateEditor.read'
+      );
+      if (!existing) return false;
+      const patch = { full_name, phone: phone || '', is_active: Boolean(is_active) };
+      if (password) patch.password_hash = await bcrypt.hash(password, 10);
+      if (password || !is_active) patch.session_version = Number(existing.session_version || 1) + 1;
+      assertOk(await supabase.from('users').update(patch).eq('id', id).eq('role', 'editor'), 'updateEditor');
+      return true;
+    },
+
+    async deleteEditor(id) {
+      const rows = assertOk(await supabase.from('users').delete().eq('id', id).eq('role', 'editor').select('id'), 'deleteEditor');
+      return rows.length > 0;
+    },
   };
 }

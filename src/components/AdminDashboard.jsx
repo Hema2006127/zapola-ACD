@@ -34,9 +34,11 @@ import {
 import Modal from './Modal';
 import AdminAnalytics from './AdminAnalytics';
 import TelegramPanel from './TelegramPanel';
+import EditorsPanel from './EditorsPanel';
 import LoginLog from './LoginLog';
 import { apiRequest } from '../lib/api';
 import { compressImage } from '../lib/compressImage';
+import { uploadPdfLesson, pdfTitleFromName } from '../lib/uploadPdf';
 
 function generatePassword(len = 8) {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
@@ -305,36 +307,8 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
   };
 
   // Uploads one PDF and creates its lesson
-  const uploadOnePdf = async (file, title, description) => {
-    // Supabase: upload straight to Storage with a one-time signed link (no size limit from the
-    // hosting platform — Vercel caps requests at 4.5 MB). Local mode: classic multipart upload.
-    const target = await apiRequest(`/api/admin/courses/${selectedCourseId}/pdfs/upload-url`, { method: 'POST' });
-    if (target.direct) {
-      const put = await fetch(target.uploadUrl, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/pdf' },
-        body: file,
-      });
-      if (!put.ok) throw new Error('فشل رفع الملف إلى التخزين — حاول مرة أخرى');
-      await apiRequest(`/api/admin/courses/${selectedCourseId}/pdfs/register`, {
-        method: 'POST',
-        body: JSON.stringify({
-          title,
-          description,
-          filename: target.filename,
-          original_name: file.name,
-          section_id: targetSectionId || null,
-        }),
-      });
-    } else {
-      const fd = new FormData();
-      fd.append('title', title);
-      fd.append('description', description);
-      fd.append('section_id', targetSectionId || '');
-      fd.append('file', file);
-      await apiRequest(`/api/admin/courses/${selectedCourseId}/pdfs`, { method: 'POST', body: fd });
-    }
-  };
+  const uploadOnePdf = (file, title, description) =>
+    uploadPdfLesson({ courseId: selectedCourseId, sectionId: targetSectionId, file, title, description });
 
   // One or many PDFs at once. Each lesson is titled with its file name (without ".pdf"),
   // unless a single file is uploaded with a title typed in.
@@ -1457,6 +1431,7 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
               </ol>
             </div>
           </div>
+          <EditorsPanel showToast={showToast} />
           <TelegramPanel showToast={showToast} />
         </div>
       )}
@@ -1804,13 +1779,4 @@ function adminLessonGroups(course) {
 
 function firstFolderIndex(groups) {
   return groups.findIndex((g) => g.section);
-}
-
-// "co ch5 - summary.pdf" → "co ch5 - summary"
-function pdfTitleFromName(name) {
-  return String(name || '')
-    .replace(/\.pdf$/i, '')
-    .replace(/[_]+/g, ' ')
-    .trim()
-    .slice(0, 160) || 'ملف PDF';
 }

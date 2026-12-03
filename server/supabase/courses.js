@@ -94,7 +94,7 @@ export function createCourseQueries({ supabase, storage }) {
     },
 
     async listCoursesWithSummary(user) {
-      const isAdmin = user?.role === 'admin';
+      const isAdmin = user?.role === 'admin' || user?.role === 'editor';
       const [{ courses, lessons }, enrs] = await Promise.all([
         cached('catalog', !isAdmin, () => loadCatalog(isAdmin)),
         user?.role === 'student'
@@ -125,7 +125,7 @@ export function createCourseQueries({ supabase, storage }) {
     },
 
     async getCourseDetail(courseId, user) {
-      const isAdmin = user?.role === 'admin';
+      const isAdmin = user?.role === 'admin' || user?.role === 'editor';
       const [{ course, lessons: lessonsRaw, sections }, enrolled, prog] = await Promise.all([
         cached(`course:${courseId}`, !isAdmin, () => loadCourse(courseId)),
         user?.role === 'student' ? isEnrolled(supabase, user.id, courseId) : false,

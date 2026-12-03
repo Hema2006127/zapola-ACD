@@ -107,6 +107,7 @@ export default function LoginLog() {
                   {e.username}
                 </span>
                 {e.role === 'admin' && <span style={{ color: 'var(--gold-text)', fontWeight: 700 }}>أدمن</span>}
+                {e.role === 'editor' && <span style={{ color: 'var(--blue-text)', fontWeight: 700 }}>مساعد</span>}
                 {!e.success && <span style={{ color: 'var(--red-text)', fontWeight: 700 }}>{REASONS[e.reason] || e.reason}</span>}
                 <span style={{ color: 'var(--muted)', marginInlineStart: 'auto' }}>{when(e.created_at)}</span>
               </div>

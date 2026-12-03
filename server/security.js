@@ -78,7 +78,7 @@ async function detect(store, evt, now) {
 
   if (!evt.success) {
     const fails = within(history.filter((e) => !e.success), 15 * MIN, now).length + 1;
-    const limit = evt.role === 'admin' ? 3 : 5;
+    const limit = evt.role === 'admin' || evt.role === 'editor' ? 3 : 5;
     if (fails === limit || fails === limit * 3) {
       flags.push(`${fails} محاولات دخول غلط على الحساب ده في ربع ساعة`);
     }
@@ -120,7 +120,7 @@ async function detect(store, evt, now) {
 function eventLines(e) {
   const who = e.full_name ? `${escapeHtml(e.full_name)} (<code>${escapeHtml(e.username)}</code>)` : `<code>${escapeHtml(e.username)}</code>`;
   return [
-    `👤 ${who}${e.role === 'admin' ? ' — أدمن' : ''}`,
+    `👤 ${who}${e.role === 'admin' ? ' — أدمن' : e.role === 'editor' ? ' — مساعد' : ''}`,
     `🕒 ${formatTime(e.created_at)}`,
     `📍 ${escapeHtml(placeLabel(e))}`,
     `📱 ${escapeHtml(e.device)}`,
@@ -184,6 +184,8 @@ export function trackLogin(store, req, { user, username, success, reason }) {
       });
     } else if (success && evt.role === 'admin') {
       await notifyAdmins(store, `🔑 <b>دخول للوحة الأدمن</b>\n${eventLines(evt)}\n\nلو مش انت — غيّر كلمة السر فوراً.`);
+    } else if (success && evt.role === 'editor') {
+      await notifyAdmins(store, `🧑‍💻 <b>دخول مساعد</b>\n${eventLines(evt)}`, { disable_notification: true });
     } else if (success && evt.role === 'student' && (await store.getSettingFresh(NOTIFY_LOGINS_KEY, '0')) === '1') {
       await notifyAdmins(store, `✅ <b>دخول طالب</b>\n${eventLines(evt)}`, { reply_markup: studentButtons(evt.user_id), disable_notification: true });
     }

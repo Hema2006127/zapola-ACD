@@ -112,7 +112,7 @@ export function createSqliteStore() {
     },
 
     async listCoursesWithSummary(user) {
-      const isAdmin = user?.role === 'admin';
+      const isAdmin = user?.role === 'admin' || user?.role === 'editor';
       const courses = isAdmin
         ? db.prepare('SELECT * FROM courses ORDER BY sort_order ASC, id DESC').all()
         : db.prepare('SELECT * FROM courses WHERE is_published = 1 ORDER BY sort_order ASC, id DESC').all();
@@ -158,7 +158,7 @@ export function createSqliteStore() {
     async getCourseDetail(courseId, user) {
       const course = db.prepare('SELECT * FROM courses WHERE id = ?').get(courseId);
       if (!course) return null;
-      const isAdmin = user?.role === 'admin';
+      const isAdmin = user?.role === 'admin' || user?.role === 'editor';
       if (!course.is_published && !isAdmin) return null;
 
       let hasAccess = isAdmin;
@@ -210,7 +210,7 @@ export function createSqliteStore() {
     async getLessonWithAccess(lessonId, user) {
       const lesson = db.prepare('SELECT * FROM lessons WHERE id = ?').get(lessonId);
       if (!lesson) return { lesson: null, hasAccess: false };
-      if (user.role === 'admin') return { lesson, hasAccess: true };
+      if (user.role === 'admin' || user.role === 'editor') return { lesson, hasAccess: true };
       const course = db.prepare('SELECT is_published FROM courses WHERE id = ?').get(lesson.course_id);
       if (!course?.is_published) return { lesson, hasAccess: false };
       const enr = db.prepare('SELECT 1 FROM enrollments WHERE user_id = ? AND course_id = ?').get(user.id, lesson.course_id);
@@ -511,6 +511,36 @@ export function createSqliteStore() {
 
     async deleteStudent(studentId) {
       db.prepare("DELETE FROM users WHERE id = ? AND role = 'student'").run(studentId);
+    },
+
+    // ---- Assistant accounts (role 'editor'): only add content ----
+    async listEditors() {
+      return db
+        .prepare("SELECT id, full_name, username, phone, is_active, notes, login_count, last_login_at, created_at FROM users WHERE role = 'editor' ORDER BY id DESC")
+        .all()
+        .map((u) => ({ ...u, is_active: Boolean(u.is_active) }));
+    },
+
+    async createEditor({ full_name, username, phone, password }) {
+      const hash = await bcrypt.hash(password, 10);
+      const res = db
+        .prepare("INSERT INTO users (full_name, username, phone, password_hash, role, is_active, notes) VALUES (?, ?, ?, ?, 'editor', 1, '')")
+        .run(full_name, username, phone || '', hash);
+      return { id: Number(res.lastInsertRowid), full_name, username, phone: phone || '', is_active: true };
+    },
+
+    // Deactivating or changing the password signs the assistant out everywhere
+    async updateEditor(id, { full_name, phone, is_active, password }) {
+      const hash = password ? await bcrypt.hash(password, 10) : null;
+      const bump = hash || !is_active ? ', session_version = session_version + 1' : '';
+      const res = db
+        .prepare(`UPDATE users SET full_name = ?, phone = ?, is_active = ?${hash ? ', password_hash = ?' : ''}${bump} WHERE id = ? AND role = 'editor'`)
+        .run(...[full_name, phone || '', is_active ? 1 : 0, ...(hash ? [hash] : []), id]);
+      return res.changes > 0;
+    },
+
+    async deleteEditor(id) {
+      return db.prepare("DELETE FROM users WHERE id = ? AND role = 'editor'").run(id).changes > 0;
     },
 
     async createRequest({ student_name, phone, course_id, message }) {

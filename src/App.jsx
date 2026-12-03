@@ -27,6 +27,7 @@ import { getTheme, setTheme } from './lib/theme';
 // Loaded only when opened — keeps the first page light (the PDF reader alone is ~1 MB)
 const CoursePlayerView = lazy(() => import('./components/CoursePlayerView'));
 const AdminDashboard = lazy(() => import('./components/AdminDashboard'));
+const EditorDashboard = lazy(() => import('./components/EditorDashboard'));
 
 export default function App() {
   const [user, setUser] = useState(null);
@@ -83,6 +84,8 @@ export default function App() {
     await refreshCourses();
     if (loggedUser.role === 'admin') {
       setView('admin');
+    } else if (loggedUser.role === 'editor') {
+      setView('editor');
     }
   };
 
@@ -197,6 +200,17 @@ export default function App() {
               </button>
             )}
 
+            {user?.role === 'editor' && (
+              <button
+                type="button"
+                onClick={() => setView('editor')}
+                className={`btn btn-sm ${view === 'editor' ? 'btn-gold' : 'btn-outline'}`}
+              >
+                <LayoutDashboard size={16} />
+                <span>إضافة محتوى</span>
+              </button>
+            )}
+
             {user ? (
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginRight: '4px' }}>
                 <span
@@ -285,6 +299,20 @@ export default function App() {
                   <BookOpen size={16} />
                   <span>الكورسات</span>
                 </button>
+                {user?.role === 'editor' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setView('editor');
+                      setMobileMenuOpen(false);
+                    }}
+                    className="btn btn-primary"
+                    style={{ width: '100%' }}
+                  >
+                    <LayoutDashboard size={16} />
+                    <span>إضافة محتوى</span>
+                  </button>
+                )}
                 {user?.role === 'admin' && (
                   <button
                     type="button"
@@ -353,6 +381,10 @@ export default function App() {
             onConfigChanged={setPublicConfig}
             onPreviewCourse={openCourse}
           />
+          </Suspense>
+        ) : view === 'editor' && user?.role === 'editor' ? (
+          <Suspense fallback={<PageLoading />}>
+            <EditorDashboard courses={courses} onCoursesChanged={refreshCourses} onPreviewCourse={openCourse} />
           </Suspense>
         ) : view === 'course' && activeCourseId ? (
           <Suspense fallback={<PageLoading />}>

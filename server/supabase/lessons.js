@@ -9,7 +9,7 @@ export function createLessonQueries({ supabase, storage }) {
       if (!row) return { lesson: null, hasAccess: false };
 
       const { courses: course, ...lesson } = row;
-      if (user.role === 'admin') return { lesson, hasAccess: true };
+      if (user.role === 'admin' || user.role === 'editor') return { lesson, hasAccess: true };
       if (!course?.is_published) return { lesson, hasAccess: false };
 
       const { data: enr } = await supabase

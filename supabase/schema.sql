@@ -10,7 +10,7 @@ CREATE TABLE IF NOT EXISTS public.users (
   username TEXT NOT NULL UNIQUE,
   phone TEXT DEFAULT '',
   password_hash TEXT NOT NULL,
-  role TEXT NOT NULL DEFAULT 'student' CHECK (role IN ('admin', 'student')),
+  role TEXT NOT NULL DEFAULT 'student' CHECK (role IN ('admin', 'student', 'editor')),
   is_active BOOLEAN NOT NULL DEFAULT TRUE,
   session_version INTEGER NOT NULL DEFAULT 1,
   notes TEXT DEFAULT '',
@@ -112,6 +112,10 @@ ALTER TABLE public.users ADD COLUMN IF NOT EXISTS last_login_at TIMESTAMPTZ;
 ALTER TABLE public.users ADD COLUMN IF NOT EXISTS approval_status TEXT NOT NULL DEFAULT 'approved';
 ALTER TABLE public.users DROP CONSTRAINT IF EXISTS users_approval_status_check;
 ALTER TABLE public.users ADD CONSTRAINT users_approval_status_check CHECK (approval_status IN ('pending', 'approved', 'rejected'));
+
+-- 12. حسابات المساعدين (editor): يضيفوا فيديوهات وملفات للكورسات بس — الأدمن بس اللي يعملهم
+ALTER TABLE public.users DROP CONSTRAINT IF EXISTS users_role_check;
+ALTER TABLE public.users ADD CONSTRAINT users_role_check CHECK (role IN ('admin', 'student', 'editor'));
 
 -- 10. طلبات تفعيل الكورسات: الطالب يضغط زرار واحد على الكورس المقفول والمعلم يقبل أو يرفض
 CREATE TABLE IF NOT EXISTS public.course_access_requests (

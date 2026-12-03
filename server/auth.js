@@ -66,6 +66,19 @@ export function requireAuth(req, res, next) {
   next();
 }
 
+// Admin or assistant ("editor"): may add videos / files / folders to courses — nothing else.
+export const isStaff = (user) => user?.role === 'admin' || user?.role === 'editor';
+
+export function requireStaff(req, res, next) {
+  if (!req.user) {
+    return res.status(401).json({ error: 'يجب تسجيل الدخول أولاً' });
+  }
+  if (!isStaff(req.user)) {
+    return res.status(403).json({ error: 'صلاحية غير كافية' });
+  }
+  next();
+}
+
 export function requireAdmin(req, res, next) {
   if (!req.user) {
     return res.status(401).json({ error: 'يجب تسجيل الدخول أولاً' });
