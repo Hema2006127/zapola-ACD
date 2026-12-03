@@ -17,6 +17,12 @@ const loginIpLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 20 });
 const loginUserLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 8 });
 // Spam protection for the public "اطلب من المعلم" form.
 const requestFormLimiter = createRateLimiter({ windowMs: 10 * 60 * 1000, max: 5 });
+// Spam protection for student self-signup.
+const signupLimiter = createRateLimiter({ windowMs: 60 * 60 * 1000, max: 5 });
+
+const USERNAME_RE = /^[A-Za-z0-9_.-]{3,30}$/;
+const PENDING_APPROVAL_MESSAGE = 'تم استلام طلبك ✨ زعبلوي هيقبل حسابك في أقرب وقت';
+const APPROVAL_STATUSES = ['pending', 'approved', 'rejected'];
 
 // Analytics must never break the main feature (login, viewing, downloading):
 // if tracking fails (e.g. the Supabase analytics SQL hasn't been run yet) just log it once.
@@ -99,7 +105,56 @@ export function createApp(store) {
     })
   );
 
-  // Auth Routes (No self-signup!)
+  // Auth Routes
+  // Student self-signup → account is created as "pending" and the teacher approves/rejects it from the admin panel.
+  app.post(
+    '/api/auth/register',
+    asyncHandler(async (req, res) => {
+      const full_name = sanitizeText(req.body?.full_name, 120);
+      const username = sanitizeText(req.body?.username, 80).replace(/\s+/g, '');
+      // Accept Arabic-Indic digits (٠١٢…) too
+      const phone = sanitizeText(req.body?.phone, 40).replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660));
+      const password = String(req.body?.password || '');
+
+      if (!full_name) return res.status(400).json({ error: 'يرجى كتابة اسمك بالكامل' });
+      if (!USERNAME_RE.test(username)) {
+        return res.status(400).json({ error: 'اسم المستخدم من 3 إلى 30 حرف إنجليزي أو أرقام (بدون مسافات)' });
+      }
+      if (!/^[0-9+\s-]{8,20}$/.test(phone)) return res.status(400).json({ error: 'يرجى إدخال رقم موبايل صحيح' });
+      if (password.length < MIN_PASSWORD_LENGTH) {
+        return res.status(400).json({ error: `كلمة المرور يجب أن تكون ${MIN_PASSWORD_LENGTH} أحرف على الأقل` });
+      }
+
+      if (signupLimiter.isLimited(req.ip)) return tooManyAttempts(res, signupLimiter, req.ip);
+
+      if (await store.findUserByUsername(username)) {
+        return res.status(409).json({ error: 'اسم المستخدم ده مستخدم قبل كده — اختار اسم تاني' });
+      }
+
+      // Courses the student says they want — saved as a note for the teacher (no access is granted here)
+      const wanted = await store.filterExistingCourseIds(Array.isArray(req.body?.course_ids) ? req.body.course_ids : []);
+      let notes = '';
+      if (wanted.length > 0) {
+        const titles = (await store.listCoursesWithSummary(null)).filter((c) => wanted.includes(Number(c.id))).map((c) => c.title);
+        if (titles.length) notes = `الكورسات المطلوبة: ${titles.join('، ')}`;
+      }
+
+      try {
+        await store.registerStudent({ full_name, username, phone, password, notes });
+      } catch (err) {
+        if (err.schemaMissing) {
+          return res.status(503).json({ error: 'إنشاء الحسابات غير مفعّل بعد — يرجى التواصل مع المعلم', detail: err.message });
+        }
+        if (/duplicate|unique/i.test(err.message)) {
+          return res.status(409).json({ error: 'اسم المستخدم ده مستخدم قبل كده — اختار اسم تاني' });
+        }
+        throw err;
+      }
+      signupLimiter.hit(req.ip);
+      res.status(201).json({ ok: true, message: PENDING_APPROVAL_MESSAGE });
+    })
+  );
+
   app.post(
     '/api/auth/login',
     asyncHandler(async (req, res) => {
@@ -122,6 +177,12 @@ export function createApp(store) {
         return res.status(401).json({ error: 'بيانات الدخول غير صحيحة' });
       }
       loginUserLimiter.reset(userKey);
+      if (user.approval_status === 'pending') {
+        return res.status(403).json({ error: 'حسابك لسه قيد المراجعة — زعبلوي هيقبله في أقرب وقت', pending: true });
+      }
+      if (user.approval_status === 'rejected') {
+        return res.status(403).json({ error: 'لم يتم قبول طلب إنشاء الحساب — تواصل مع المعلم' });
+      }
       if (!user.is_active) {
         return res.status(403).json({ error: 'تم إيقاف هذا الحساب مؤقتاً — تواصل مع المعلم' });
       }
@@ -628,6 +689,19 @@ export function createApp(store) {
         course_ids: Array.isArray(req.body?.course_ids) ? await store.filterExistingCourseIds(req.body.course_ids) : undefined,
       });
       res.json({ ok: true });
+    })
+  );
+
+  // Approve / reject a self-registered student (or move them back to pending)
+  app.put(
+    '/api/admin/students/:id/approval',
+    requireAdmin,
+    asyncHandler(async (req, res) => {
+      const status = String(req.body?.status || '');
+      if (!APPROVAL_STATUSES.includes(status)) return res.status(400).json({ error: 'حالة غير صالحة' });
+      const ok = await store.setStudentApproval(Number(req.params.id), status);
+      if (!ok) return res.status(404).json({ error: 'الطالب غير موجود' });
+      res.json({ ok: true, status });
     })
   );
 

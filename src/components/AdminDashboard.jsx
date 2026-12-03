@@ -23,6 +23,9 @@ import {
   Search,
   BarChart3,
   HardDrive,
+  CheckCircle2,
+  XCircle,
+  Clock,
 } from 'lucide-react';
 import Modal from './Modal';
 import AdminAnalytics from './AdminAnalytics';
@@ -78,6 +81,7 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
 
   // Student management state
   const [studentSearch, setStudentSearch] = useState('');
+  const [studentFilter, setStudentFilter] = useState('all'); // all | pending | approved | rejected
   const [studentModalOpen, setStudentModalOpen] = useState(false);
   const [editingStudent, setEditingStudent] = useState(null);
   const [studentForm, setStudentForm] = useState({
@@ -446,6 +450,18 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
     }
   };
 
+  // Self-registered students: accept / reject
+  const setApproval = async (s, status) => {
+    if (status === 'rejected' && !window.confirm(`رفض حساب ${s.full_name}؟ لن يستطيع تسجيل الدخول.`)) return;
+    try {
+      await apiRequest(`/api/admin/students/${s.id}/approval`, { method: 'PUT', body: JSON.stringify({ status }) });
+      await loadAdminData();
+      showToast(status === 'approved' ? `تم قبول ${s.full_name} ✅ — اضغط "تعديل" لتحديد الكورسات المفعّلة له` : `تم رفض حساب ${s.full_name}`);
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
   const buildCredentialsMessage = (creds) => {
     const courseList = creds.courseNames?.length ? creds.courseNames.join('، ') : 'المتاحة لك';
     return [
@@ -517,12 +533,19 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
     }
   };
 
-  const filteredStudents = students.filter(
-    (s) =>
-      s.full_name.toLowerCase().includes(studentSearch.toLowerCase()) ||
-      s.username.toLowerCase().includes(studentSearch.toLowerCase()) ||
-      (s.phone || '').includes(studentSearch)
-  );
+  const approvalOf = (s) => s.approval_status || 'approved';
+  const pendingCount = students.filter((s) => approvalOf(s) === 'pending').length;
+  const approvalRank = { pending: 0, approved: 1, rejected: 2 };
+  const filteredStudents = students
+    .filter((s) => studentFilter === 'all' || approvalOf(s) === studentFilter)
+    .filter(
+      (s) =>
+        s.full_name.toLowerCase().includes(studentSearch.toLowerCase()) ||
+        s.username.toLowerCase().includes(studentSearch.toLowerCase()) ||
+        (s.phone || '').includes(studentSearch)
+    )
+    // New signups waiting for approval always come first
+    .sort((a, b) => approvalRank[approvalOf(a)] - approvalRank[approvalOf(b)]);
 
   return (
     <motion.div
@@ -632,10 +655,44 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
         <KpiCard icon={<Inbox size={20} />} label="طلبات معلقة" value={stats.pendingRequests} accent="#c4963a" />
       </div>
 
+      {pendingCount > 0 && (
+        <button
+          type="button"
+          onClick={() => {
+            setTab('students');
+            setStudentFilter('pending');
+          }}
+          style={{
+            width: '100%',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '10px',
+            background: '#fffbeb',
+            border: '1px solid #fcd34d',
+            color: '#92400e',
+            borderRadius: '14px',
+            padding: '0.8rem 1rem',
+            marginBottom: '1rem',
+            fontWeight: 700,
+            fontSize: '0.92rem',
+            cursor: 'pointer',
+            textAlign: 'right',
+          }}
+        >
+          <Clock size={18} />
+          <span>فيه {pendingCount} طالب عامل حساب جديد ومستني موافقتك — اضغط هنا للمراجعة</span>
+        </button>
+      )}
+
       {/* Navigation Tabs */}
       <div style={{ display: 'flex', gap: '0.55rem', overflowX: 'auto', paddingBottom: '0.5rem', marginBottom: '1.25rem' }}>
         <TabButton active={tab === 'courses'} onClick={() => setTab('courses')} icon={<BookOpen size={17} />} label="الكورسات والدروس" />
-        <TabButton active={tab === 'students'} onClick={() => setTab('students')} icon={<Users size={17} />} label="حسابات الطلاب" />
+        <TabButton
+          active={tab === 'students'}
+          onClick={() => setTab('students')}
+          icon={<Users size={17} />}
+          label={pendingCount > 0 ? `حسابات الطلاب (${pendingCount} جديد)` : 'حسابات الطلاب'}
+        />
         <TabButton active={tab === 'analytics'} onClick={() => setTab('analytics')} icon={<BarChart3 size={17} />} label="الإحصائيات والمشاهدات" />
         <TabButton
           active={tab === 'requests'}
@@ -930,6 +987,24 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
             </button>
           </div>
 
+          <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginBottom: '1rem' }}>
+            {[
+              ['all', `الكل (${students.length})`],
+              ['pending', `بانتظار الموافقة (${pendingCount})`],
+              ['approved', 'المقبولين'],
+              ['rejected', 'المرفوضين'],
+            ].map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setStudentFilter(key)}
+                className={studentFilter === key ? 'btn btn-primary btn-sm' : 'btn btn-outline btn-sm'}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
           {filteredStudents.length === 0 ? (
             <p style={{ textAlign: 'center', color: 'var(--muted)', padding: '2rem 0' }}>لا يوجد طلاب مطابقون للبحث.</p>
           ) : (
@@ -943,7 +1018,8 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
                       border: '1px solid var(--border-warm)',
                       borderRadius: '16px',
                       padding: '1rem',
-                      background: '#fffdf9',
+                      background: approvalOf(s) === 'pending' ? '#fffbeb' : '#fffdf9',
+                      borderColor: approvalOf(s) === 'pending' ? '#fcd34d' : undefined,
                       display: 'flex',
                       flexDirection: 'column',
                       justifyContent: 'space-between',
@@ -959,17 +1035,27 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
                             fontWeight: 700,
                             padding: '2px 9px',
                             borderRadius: '999px',
-                            background: s.is_active ? '#ecfdf5' : '#fef2f2',
-                            color: s.is_active ? '#166534' : '#b91c1c',
+                            background: approvalOf(s) === 'pending' ? '#fffbeb' : s.is_active && approvalOf(s) === 'approved' ? '#ecfdf5' : '#fef2f2',
+                            color: approvalOf(s) === 'pending' ? '#b45309' : s.is_active && approvalOf(s) === 'approved' ? '#166534' : '#b91c1c',
                           }}
                         >
-                          {s.is_active ? 'نشط' : 'موقوف'}
+                          {approvalOf(s) === 'pending' ? 'بانتظار الموافقة' : approvalOf(s) === 'rejected' ? 'مرفوض' : s.is_active ? 'نشط' : 'موقوف'}
                         </span>
                       </div>
                       <div style={{ fontSize: '0.83rem', color: 'var(--muted)', marginTop: '3px' }}>
                         اسم المستخدم: <strong style={{ color: 'var(--navy-deep)' }}>@{s.username}</strong>
                         {s.phone ? ` • ${s.phone}` : ''}
                       </div>
+                      {approvalOf(s) !== 'approved' && s.created_at && (
+                        <div style={{ fontSize: '0.76rem', color: 'var(--muted)', marginTop: '3px' }}>
+                          سجّل في: {formatSignupDate(s.created_at)}
+                        </div>
+                      )}
+                      {s.notes && (
+                        <div style={{ fontSize: '0.78rem', color: '#5c4022', marginTop: '5px', background: 'var(--bg-ivory)', borderRadius: '8px', padding: '4px 8px' }}>
+                          {s.notes}
+                        </div>
+                      )}
 
                       <div style={{ display: 'flex', flexWrap: 'wrap', gap: '5px', marginTop: '0.6rem' }}>
                         {enrolledCourses.length === 0 ? (
@@ -994,6 +1080,25 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
                       </div>
                     </div>
 
+                    {approvalOf(s) !== 'approved' && (
+                      <div style={{ display: 'flex', gap: '6px' }}>
+                        <button
+                          type="button"
+                          onClick={() => setApproval(s, 'approved')}
+                          className="btn btn-sm"
+                          style={{ flex: 1, background: '#16a34a', color: '#fff' }}
+                        >
+                          <CheckCircle2 size={15} />
+                          <span>قبول</span>
+                        </button>
+                        {approvalOf(s) === 'pending' && (
+                          <button type="button" onClick={() => setApproval(s, 'rejected')} className="btn btn-danger btn-sm" style={{ flex: 1 }}>
+                            <XCircle size={15} />
+                            <span>رفض</span>
+                          </button>
+                        )}
+                      </div>
+                    )}
                     <div style={{ display: 'flex', gap: '6px', borderTop: '1px solid var(--border-warm)', paddingTop: '0.65rem' }}>
                       <button type="button" onClick={() => openEditStudent(s)} className="btn btn-outline btn-sm" style={{ flex: 1 }}>
                         <Edit3 size={14} />
@@ -1519,3 +1624,10 @@ const iconBtn = {
   cursor: 'pointer',
   color: 'var(--navy-deep)',
 };
+
+// SQLite stores "YYYY-MM-DD HH:MM:SS" (UTC, no zone); Supabase returns ISO with a zone.
+function formatSignupDate(value) {
+  const str = String(value);
+  const date = new Date(str.includes('T') ? str : `${str.replace(' ', 'T')}Z`);
+  return Number.isNaN(date.getTime()) ? str : date.toLocaleString('ar-EG');
+}

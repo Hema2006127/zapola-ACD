@@ -97,6 +97,11 @@ CREATE TABLE IF NOT EXISTS public.lesson_progress (
 ALTER TABLE public.users ADD COLUMN IF NOT EXISTS login_count INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE public.users ADD COLUMN IF NOT EXISTS last_login_at TIMESTAMPTZ;
 
+-- 9. تسجيل الطلاب بأنفسهم: الحساب الجديد يبقى "قيد المراجعة" حتى يقبله المعلم
+ALTER TABLE public.users ADD COLUMN IF NOT EXISTS approval_status TEXT NOT NULL DEFAULT 'approved';
+ALTER TABLE public.users DROP CONSTRAINT IF EXISTS users_approval_status_check;
+ALTER TABLE public.users ADD CONSTRAINT users_approval_status_check CHECK (approval_status IN ('pending', 'approved', 'rejected'));
+
 CREATE TABLE IF NOT EXISTS public.lesson_activity (
   user_id BIGINT NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
   lesson_id BIGINT NOT NULL REFERENCES public.lessons(id) ON DELETE CASCADE,

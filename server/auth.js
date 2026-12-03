@@ -34,6 +34,8 @@ export async function verifyAuthCookie(store, req) {
     const payload = jwt.verify(token, secret);
     const user = await store.findUserById(payload.sub);
     if (!user || !user.is_active) return null;
+    // Self-registered accounts can't use the platform until the teacher approves them
+    if (user.approval_status && user.approval_status !== 'approved') return null;
 
     // session_version is bumped on logout, password change and (for students, when the
     // single-device lock is on) on every new login — any older token becomes invalid.

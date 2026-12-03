@@ -45,7 +45,7 @@ export function createSqliteStore() {
 
     async findUserById(id) {
       return (
-        db.prepare('SELECT id, full_name, username, phone, role, is_active, session_version, notes, created_at FROM users WHERE id = ?').get(id) ||
+        db.prepare('SELECT id, full_name, username, phone, role, is_active, approval_status, session_version, notes, created_at FROM users WHERE id = ?').get(id) ||
         null
       );
     },
@@ -271,7 +271,7 @@ export function createSqliteStore() {
 
     async listStudents() {
       const students = db
-        .prepare("SELECT id, full_name, username, phone, is_active, notes, created_at FROM users WHERE role = 'student' ORDER BY id DESC")
+        .prepare("SELECT id, full_name, username, phone, is_active, approval_status, notes, created_at FROM users WHERE role = 'student' ORDER BY id DESC")
         .all();
       const enrStmt = db.prepare('SELECT course_id FROM enrollments WHERE user_id = ?');
       return students.map((s) => ({
@@ -298,9 +298,28 @@ export function createSqliteStore() {
         username,
         phone: phone || '',
         is_active: true,
+        approval_status: 'approved',
         notes: notes || '',
         course_ids: course_ids.map(Number),
       };
+    },
+
+    // Student self-signup: the account exists but can't log in until the teacher approves it.
+    async registerStudent({ full_name, username, phone, password, notes }) {
+      const hash = await bcrypt.hash(password, 10);
+      const res = db
+        .prepare("INSERT INTO users (full_name, username, phone, password_hash, role, is_active, approval_status, notes) VALUES (?, ?, ?, ?, 'student', 1, 'pending', ?)")
+        .run(full_name, username, phone || '', hash, notes || '');
+      return { id: Number(res.lastInsertRowid), full_name, username, approval_status: 'pending' };
+    },
+
+    // Approve / reject a student account. Leaving 'approved' also signs the student out everywhere.
+    async setStudentApproval(studentId, status) {
+      const sql =
+        status === 'approved'
+          ? "UPDATE users SET approval_status = ?, is_active = 1 WHERE id = ? AND role = 'student'"
+          : "UPDATE users SET approval_status = ?, session_version = session_version + 1 WHERE id = ? AND role = 'student'";
+      return db.prepare(sql).run(status, studentId).changes > 0;
     },
 
     async updateStudent(studentId, { full_name, phone, is_active, notes, password, course_ids }) {
@@ -451,11 +470,13 @@ export function createSqliteStore() {
       const courses = db.prepare('SELECT COUNT(*) AS cnt FROM courses').get().cnt;
       const lessons = db.prepare('SELECT COUNT(*) AS cnt FROM lessons').get().cnt;
       const pendingRequests = db.prepare("SELECT COUNT(*) AS cnt FROM requests WHERE status = 'pending'").get().cnt;
+      const pendingSignups = db.prepare("SELECT COUNT(*) AS cnt FROM users WHERE role = 'student' AND approval_status = 'pending'").get().cnt;
       return {
         students: Number(students),
         courses: Number(courses),
         lessons: Number(lessons),
         pendingRequests: Number(pendingRequests),
+        pendingSignups: Number(pendingSignups),
         provider: 'sqlite',
       };
     },

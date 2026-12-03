@@ -1,6 +1,12 @@
 import { assertOk, escapeLike } from './client.js';
 
-const PUBLIC_USER_COLUMNS = 'id, full_name, username, phone, role, is_active, session_version, notes, created_at';
+// select('*') (minus the hash) instead of a fixed column list, so newer optional columns such as
+// approval_status don't break sessions on a database where schema.sql hasn't been re-run yet.
+export function withoutSecrets(row) {
+  if (!row) return row;
+  const { password_hash: _omit, ...rest } = row;
+  return rest;
+}
 
 export function createUserQueries({ supabase }) {
   return {
@@ -13,9 +19,9 @@ export function createUserQueries({ supabase }) {
     },
 
     async findUserById(id) {
-      const { data, error } = await supabase.from('users').select(PUBLIC_USER_COLUMNS).eq('id', id).maybeSingle();
+      const { data, error } = await supabase.from('users').select('*').eq('id', id).maybeSingle();
       if (error) throw new Error(`[Supabase findUserById] ${error.message}`);
-      return data || null;
+      return withoutSecrets(data) || null;
     },
 
     async incrementSessionVersion(userId) {

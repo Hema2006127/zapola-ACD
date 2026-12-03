@@ -1,9 +1,9 @@
 import React, { useState } from 'react';
-import { Lock, User, KeyRound, Eye, EyeOff, ArrowLeft, Info } from 'lucide-react';
+import { Lock, User, KeyRound, Eye, EyeOff, ArrowLeft, Info, UserPlus } from 'lucide-react';
 import Modal from './Modal';
 import { apiRequest } from '../lib/api';
 
-export default function LoginModal({ open, onClose, onSuccess, onOpenRequest }) {
+export default function LoginModal({ open, onClose, onSuccess, onOpenRequest, onOpenSignup }) {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [showPass, setShowPass] = useState(false);
@@ -42,7 +42,7 @@ export default function LoginModal({ open, onClose, onSuccess, onOpenRequest }) 
       open={open}
       onClose={onClose}
       title="تسجيل الدخول إلى زعبوله"
-      subtitle="أدخل اسم المستخدم وكلمة المرور المرسلة لك من المعلم"
+      subtitle="أدخل اسم المستخدم وكلمة المرور الخاصة بحسابك"
       maxWidth={460}
     >
       <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
@@ -138,17 +138,30 @@ export default function LoginModal({ open, onClose, onSuccess, onOpenRequest }) 
           }}
         >
           <span style={{ fontSize: '0.86rem', color: 'var(--muted)', fontWeight: 600 }}>ليس لديك حساب بعد؟</span>
-          <button
-            type="button"
-            onClick={() => {
-              onClose();
-              onOpenRequest();
-            }}
-            className="btn btn-gold btn-sm"
-          >
-            <span>اطلب من المعلم</span>
-            <ArrowLeft size={15} />
-          </button>
+          <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onOpenSignup();
+              }}
+              className="btn btn-gold btn-sm"
+            >
+              <UserPlus size={15} />
+              <span>إنشاء حساب</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onOpenRequest();
+              }}
+              className="btn btn-outline btn-sm"
+            >
+              <span>اطلب من المعلم</span>
+              <ArrowLeft size={15} />
+            </button>
+          </div>
         </div>
 
         {/* Collapsible Demo Credentials Helper — development only, never shipped in the production build */}

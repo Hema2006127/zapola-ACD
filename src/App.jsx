@@ -6,6 +6,7 @@ import {
   FileText,
   Sparkles,
   LogIn,
+  UserPlus,
   LogOut,
   LayoutDashboard,
   Lock,
@@ -19,6 +20,7 @@ import {
 import { apiRequest } from './lib/api';
 import LoginModal from './components/LoginModal';
 import RequestFromTeacherModal from './components/RequestFromTeacherModal';
+import SignupModal from './components/SignupModal';
 import CoursePlayerView from './components/CoursePlayerView';
 import AdminDashboard from './components/AdminDashboard';
 
@@ -33,6 +35,7 @@ export default function App() {
   const [selectedCategory, setSelectedCategory] = useState('الكل');
 
   const [loginOpen, setLoginOpen] = useState(false);
+  const [signupOpen, setSignupOpen] = useState(false);
   const [requestModal, setRequestModal] = useState({ open: false, courseId: '' });
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
@@ -209,10 +212,16 @@ export default function App() {
                 </button>
               </div>
             ) : (
-              <button type="button" onClick={() => setLoginOpen(true)} className="btn btn-primary btn-sm">
-                <LogIn size={16} />
-                <span>دخول الطلاب / المعلم</span>
-              </button>
+              <div style={{ display: 'flex', gap: '6px' }}>
+                <button type="button" onClick={() => setSignupOpen(true)} className="btn btn-gold btn-sm">
+                  <UserPlus size={16} />
+                  <span>إنشاء حساب</span>
+                </button>
+                <button type="button" onClick={() => setLoginOpen(true)} className="btn btn-primary btn-sm">
+                  <LogIn size={16} />
+                  <span>دخول الطلاب / المعلم</span>
+                </button>
+              </div>
             )}
           </nav>
 
@@ -294,6 +303,20 @@ export default function App() {
                   >
                     <LogIn size={16} />
                     <span>تسجيل الدخول</span>
+                  </button>
+                )}
+                {!user && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSignupOpen(true);
+                      setMobileMenuOpen(false);
+                    }}
+                    className="btn btn-gold"
+                    style={{ width: '100%' }}
+                  >
+                    <UserPlus size={16} />
+                    <span>إنشاء حساب جديد</span>
                   </button>
                 )}
               </div>
@@ -385,6 +408,12 @@ export default function App() {
                       <button type="button" onClick={() => setLoginOpen(true)} className="btn btn-outline">
                         <LogIn size={17} />
                         <span>دخول الطلاب</span>
+                      </button>
+                    )}
+                    {!user && (
+                      <button type="button" onClick={() => setSignupOpen(true)} className="btn btn-outline">
+                        <UserPlus size={17} />
+                        <span>إنشاء حساب</span>
                       </button>
                     )}
                   </div>
@@ -696,7 +725,10 @@ export default function App() {
         onClose={() => setLoginOpen(false)}
         onSuccess={handleLoginSuccess}
         onOpenRequest={() => openRequest('')}
+        onOpenSignup={() => setSignupOpen(true)}
       />
+
+      <SignupModal open={signupOpen} onClose={() => setSignupOpen(false)} onOpenLogin={() => setLoginOpen(true)} courses={courses} />
 
       <RequestFromTeacherModal
         open={requestModal.open}

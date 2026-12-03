@@ -154,6 +154,8 @@ export function initDatabase() {
   addColumnIfMissing('courses', 'cover_image', "TEXT DEFAULT ''");
   addColumnIfMissing('users', 'login_count', 'INTEGER NOT NULL DEFAULT 0');
   addColumnIfMissing('users', 'last_login_at', 'TEXT');
+  // Self-signup: new student accounts wait for the teacher's approval ('pending' | 'approved' | 'rejected')
+  addColumnIfMissing('users', 'approval_status', "TEXT NOT NULL DEFAULT 'approved'");
   migrateLessonsTableForDrive();
 
   const defaultSettings = {

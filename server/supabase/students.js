@@ -1,5 +1,6 @@
 import bcrypt from 'bcryptjs';
 import { assertOk, fetchAllRows, toIdList } from './client.js';
+import { withoutSecrets } from './users.js';
 
 const STUDENT_COLUMNS = 'id, full_name, username, phone, is_active, notes, created_at';
 
@@ -24,9 +25,9 @@ export function createStudentQueries({ supabase }) {
   return {
     async listStudents() {
       const students = assertOk(
-        await supabase.from('users').select(STUDENT_COLUMNS).eq('role', 'student').order('id', { ascending: false }),
+        await supabase.from('users').select('*').eq('role', 'student').order('id', { ascending: false }),
         'listStudents.users'
-      );
+      ).map(withoutSecrets);
       const enrs = await fetchAllRows(() => supabase.from('enrollments').select('user_id, course_id').order('user_id').order('course_id'), 'listStudents.enrollments');
       const byUser = new Map();
       for (const e of enrs) {
@@ -34,7 +35,12 @@ export function createStudentQueries({ supabase }) {
         if (!byUser.has(uid)) byUser.set(uid, []);
         byUser.get(uid).push(Number(e.course_id));
       }
-      return students.map((s) => ({ ...s, is_active: Boolean(s.is_active), course_ids: byUser.get(Number(s.id)) || [] }));
+      return students.map((s) => ({
+        ...s,
+        is_active: Boolean(s.is_active),
+        approval_status: s.approval_status || 'approved',
+        course_ids: byUser.get(Number(s.id)) || [],
+      }));
     },
 
     async createStudent({ full_name, username, phone, password, notes, course_ids = [] }) {
@@ -65,7 +71,46 @@ export function createStudentQueries({ supabase }) {
         }
       }
 
-      return { ...created, is_active: Boolean(created.is_active), course_ids: ids };
+      return { ...created, is_active: Boolean(created.is_active), approval_status: 'approved', course_ids: ids };
+    },
+
+    // Student self-signup: the account exists but can't log in until the teacher approves it.
+    async registerStudent({ full_name, username, phone, password, notes }) {
+      const { data, error } = await supabase
+        .from('users')
+        .insert({
+          full_name,
+          username,
+          phone: phone || '',
+          password_hash: await bcrypt.hash(password, 10),
+          role: 'student',
+          is_active: true,
+          approval_status: 'pending',
+          notes: notes || '',
+        })
+        .select('id, full_name, username')
+        .single();
+      if (error) {
+        const err = new Error(`[Supabase registerStudent] ${error.message}`);
+        // approval_status column missing → schema.sql hasn't been re-run
+        err.schemaMissing = /approval_status/.test(error.message);
+        throw err;
+      }
+      return { ...data, approval_status: 'pending' };
+    },
+
+    // Approve / reject a student account. Leaving 'approved' also signs the student out everywhere.
+    async setStudentApproval(studentId, status) {
+      const existing = assertOk(
+        await supabase.from('users').select('id, session_version').eq('id', studentId).eq('role', 'student').maybeSingle(),
+        'setStudentApproval.read'
+      );
+      if (!existing) return false;
+      const patch = { approval_status: status };
+      if (status === 'approved') patch.is_active = true;
+      else patch.session_version = Number(existing.session_version || 1) + 1;
+      assertOk(await supabase.from('users').update(patch).eq('id', studentId), 'setStudentApproval.update');
+      return true;
     },
 
     async updateStudent(studentId, { full_name, phone, is_active, notes, password, course_ids }) {
