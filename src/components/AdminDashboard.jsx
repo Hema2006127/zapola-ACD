@@ -33,6 +33,8 @@ import {
 } from 'lucide-react';
 import Modal from './Modal';
 import AdminAnalytics from './AdminAnalytics';
+import TelegramPanel from './TelegramPanel';
+import LoginLog from './LoginLog';
 import { apiRequest } from '../lib/api';
 import { compressImage } from '../lib/compressImage';
 
@@ -1147,7 +1149,12 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
 
       {/* TAB 2: STUDENTS MANAGEMENT */}
       {/* TAB: ANALYTICS — who logs in / watches the most */}
-      {tab === 'analytics' && <AdminAnalytics />}
+      {tab === 'analytics' && (
+        <>
+          <AdminAnalytics />
+          <LoginLog />
+        </>
+      )}
 
       {tab === 'students' && accessRequests.length > 0 && (
         <div className="classic-card" style={{ padding: '1.25rem', marginBottom: '1rem', borderColor: 'var(--tint-blue-border)' }}>
@@ -1450,6 +1457,7 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
               </ol>
             </div>
           </div>
+          <TelegramPanel showToast={showToast} />
         </div>
       )}
 

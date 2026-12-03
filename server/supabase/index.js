@@ -10,6 +10,7 @@ import { createRequestQueries } from './requests.js';
 import { createStatsQueries } from './stats.js';
 import { createAnalyticsQueries } from './analytics.js';
 import { createAccessRequestQueries } from './accessRequests.js';
+import { createSecurityQueries } from './security.js';
 import { createStorageQueries, ensureBuckets } from './storage.js';
 import { ensureSeedData } from './seed.js';
 
@@ -38,5 +39,6 @@ export async function createSupabaseStore() {
     ...createStatsQueries(ctx),
     ...createAnalyticsQueries(ctx),
     ...createAccessRequestQueries(ctx),
+    ...createSecurityQueries(ctx),
   };
 }

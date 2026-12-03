@@ -25,6 +25,57 @@ export function createSqliteStore() {
       return getSetting(key, fallback);
     },
 
+    async getSettingFresh(key, fallback = '') {
+      return getSetting(key, fallback);
+    },
+
+    async setSetting(key, value) {
+      setSetting(key, String(value ?? ''));
+    },
+
+    async recordLoginEvent(e) {
+      db.prepare(
+        `INSERT INTO login_events (user_id, username, full_name, role, success, reason, ip, country, city, device, user_agent, flag, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).run(
+        e.user_id ?? null,
+        e.username || '',
+        e.full_name || '',
+        e.role || '',
+        e.success ? 1 : 0,
+        e.reason || '',
+        e.ip || '',
+        e.country || '',
+        e.city || '',
+        e.device || '',
+        e.user_agent || '',
+        e.flag || '',
+        e.created_at || new Date().toISOString()
+      );
+    },
+
+    // Newest first. Filters: username, ip, userId, since (ISO), success (bool), flaggedOnly, role
+    async listLoginEvents({ limit = 20, username, ip, userId, since, success, flaggedOnly, role } = {}) {
+      const where = [];
+      const args = [];
+      const add = (sql, value) => {
+        where.push(sql);
+        if (value !== undefined) args.push(value);
+      };
+      if (username) add('username = ?', String(username).toLowerCase());
+      if (ip) add('ip = ?', ip);
+      if (userId) add('user_id = ?', Number(userId));
+      if (since) add('created_at >= ?', since);
+      if (success !== undefined) add('success = ?', success ? 1 : 0);
+      if (flaggedOnly) add("flag <> ''");
+      if (role) add('role = ?', role);
+      const sql = `SELECT * FROM login_events ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY created_at DESC, id DESC LIMIT ?`;
+      return db
+        .prepare(sql)
+        .all(...args, Math.min(1000, Math.max(1, Number(limit) || 20)))
+        .map((r) => ({ ...r, success: Boolean(r.success) }));
+    },
+
     async getPublicSettings() {
       const keys = ['platform_name', 'teacher_name', 'teacher_whatsapp', 'teacher_phone', 'request_banner_text', 'single_device_lock'];
       const out = {};
@@ -313,7 +364,7 @@ export function createSqliteStore() {
 
     async listStudents() {
       const students = db
-        .prepare("SELECT id, full_name, username, phone, is_active, approval_status, notes, created_at FROM users WHERE role = 'student' ORDER BY id DESC")
+        .prepare("SELECT id, full_name, username, phone, is_active, approval_status, notes, login_count, last_login_at, created_at FROM users WHERE role = 'student' ORDER BY id DESC")
         .all();
       const enrStmt = db.prepare('SELECT course_id FROM enrollments WHERE user_id = ?');
       return students.map((s) => ({

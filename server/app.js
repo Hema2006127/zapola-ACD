@@ -11,6 +11,19 @@ import { AUTH_COOKIE_NAME, attachUser, authCookieOptions, requireAdmin, requireA
 import { extractYouTubeId, parseGoogleDriveUrl, sanitizeText } from './utils.js';
 import { DEFAULT_ADMIN_PASSWORD, MIN_PASSWORD_LENGTH } from './config.js';
 import { createRateLimiter } from './rateLimit.js';
+import { trackLogin } from './security.js';
+import {
+  LINK_CODE_KEY,
+  escapeHtml,
+  getAdminChats,
+  notifyAdmins,
+  runInBackground,
+  saveAdminChats,
+  telegramEnabled,
+  tg,
+  webhookSecret,
+} from './telegram/api.js';
+import { BOT_COMMANDS, buildAccessRequestNotification, buildSignupNotification, handleTelegramUpdate } from './telegram/bot.js';
 
 // Brute-force protection: failed logins are counted per IP and per username.
 const loginIpLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 20 });
@@ -166,7 +179,12 @@ export function createApp(store) {
       }
 
       try {
-        await store.registerStudent({ full_name, username, phone, password, notes });
+        const created = await store.registerStudent({ full_name, username, phone, password, notes });
+        // Telegram: the teacher gets the request with ✅ / ❌ buttons
+        runInBackground(() => {
+          const m = buildSignupNotification({ ...created, full_name, username, phone, notes, created_at: new Date().toISOString() });
+          return notifyAdmins(store, m.text, { reply_markup: m.reply_markup });
+        });
       } catch (err) {
         if (err.schemaMissing) {
           return res.status(503).json({ error: 'إنشاء الحسابات غير مفعّل بعد — يرجى التواصل مع المعلم', detail: err.message });
@@ -200,18 +218,23 @@ export function createApp(store) {
       if (!user || !(await bcrypt.compare(password, user.password_hash))) {
         loginIpLimiter.hit(ipKey);
         loginUserLimiter.hit(userKey);
+        trackLogin(store, req, { user, username, success: false, reason: user ? 'wrong_password' : 'no_user' });
         return res.status(401).json({ error: 'بيانات الدخول غير صحيحة' });
       }
       loginUserLimiter.reset(userKey);
       if (user.approval_status === 'pending') {
+        trackLogin(store, req, { user, username, success: false, reason: 'pending' });
         return res.status(403).json({ error: 'حسابك لسه قيد المراجعة — زعبلوي هيقبله في أقرب وقت', pending: true });
       }
       if (user.approval_status === 'rejected') {
+        trackLogin(store, req, { user, username, success: false, reason: 'rejected' });
         return res.status(403).json({ error: 'لم يتم قبول طلب إنشاء الحساب — تواصل مع المعلم' });
       }
       if (!user.is_active) {
+        trackLogin(store, req, { user, username, success: false, reason: 'inactive' });
         return res.status(403).json({ error: 'تم إيقاف هذا الحساب مؤقتاً — تواصل مع المعلم' });
       }
+      trackLogin(store, req, { user, username, success: true, reason: 'ok' });
 
       if (user.role === 'student') {
         await safeTrack('recordLogin', () => store.recordLogin(user.id));
@@ -322,7 +345,23 @@ export function createApp(store) {
       if (!course) return res.status(404).json({ error: 'الكورس غير موجود' });
       if (course.has_access) return res.json({ ok: true, status: 'approved' });
       try {
+        const alreadyPending = (await store.listMyAccessRequests(req.user.id).catch(() => [])).some(
+          (r) => Number(r.course_id) === courseId && r.status === 'pending'
+        );
         await store.requestCourseAccess(req.user.id, courseId);
+        if (!alreadyPending) {
+          runInBackground(() => {
+            const m = buildAccessRequestNotification({
+              user_id: req.user.id,
+              course_id: courseId,
+              full_name: req.user.full_name,
+              username: req.user.username,
+              phone: req.user.phone,
+              course_title: course.title,
+            });
+            return notifyAdmins(store, m.text, { reply_markup: m.reply_markup });
+          });
+        }
       } catch (err) {
         if (err.schemaMissing) return res.status(503).json({ error: 'الخدمة غير مفعّلة بعد — تواصل مع المعلم', detail: err.message });
         throw err;
@@ -954,6 +993,115 @@ export function createApp(store) {
     asyncHandler(async (req, res) => {
       await store.deleteRequest(Number(req.params.id));
       res.json({ ok: true });
+    })
+  );
+
+  // ==================== TELEGRAM BOT ====================
+  // Telegram calls this for every message / button press (registered by "ربط تيليجرام" below).
+  app.post(
+    '/api/telegram/webhook',
+    asyncHandler(async (req, res) => {
+      if (!telegramEnabled() || req.get('x-telegram-bot-api-secret-token') !== webhookSecret()) {
+        return res.status(401).json({ error: 'unauthorized' });
+      }
+      try {
+        await handleTelegramUpdate(store, req.body || {});
+      } catch (err) {
+        console.error('[Telegram webhook]', err);
+      }
+      res.json({ ok: true }); // always 200, otherwise Telegram keeps re-sending the same update
+    })
+  );
+
+  const publicBaseUrl = (req) => {
+    if (process.env.PUBLIC_SITE_URL) return process.env.PUBLIC_SITE_URL.replace(/\/+$/, '');
+    if (process.env.VERCEL_PROJECT_PRODUCTION_URL) return `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`;
+    return `${req.protocol}://${req.get('host')}`;
+  };
+
+  app.get(
+    '/api/admin/telegram',
+    requireAdmin,
+    asyncHandler(async (_req, res) => {
+      if (!telegramEnabled()) return res.json({ configured: false, chats: [] });
+      const chats = await getAdminChats(store);
+      try {
+        const [me, hook] = await Promise.all([tg('getMe'), tg('getWebhookInfo')]);
+        res.json({
+          configured: true,
+          bot: { username: me.username, name: me.first_name },
+          webhook: { url: hook.url || '', pending: hook.pending_update_count || 0, lastError: hook.last_error_message || '' },
+          chats,
+        });
+      } catch (err) {
+        res.json({ configured: true, error: `التوكن غير صحيح أو تيليجرام مش متاح: ${err.message}`, chats });
+      }
+    })
+  );
+
+  // Registers the webhook and returns a one-time t.me link that links the teacher's Telegram account
+  app.post(
+    '/api/admin/telegram/link',
+    requireAdmin,
+    asyncHandler(async (req, res) => {
+      if (!telegramEnabled()) return res.status(400).json({ error: 'أضف TELEGRAM_BOT_TOKEN في إعدادات السيرفر الأول' });
+      const base = publicBaseUrl(req);
+      if (!base.startsWith('https://')) {
+        return res.status(400).json({ error: 'تيليجرام بيحتاج رابط https — اربط البوت من الموقع المرفوع (Vercel) مش من الجهاز المحلي' });
+      }
+      try {
+        await tg('setWebhook', {
+          url: `${base}/api/telegram/webhook`,
+          secret_token: webhookSecret(),
+          allowed_updates: ['message', 'callback_query'],
+          max_connections: 5,
+        });
+        await tg('setMyCommands', { commands: BOT_COMMANDS });
+        const me = await tg('getMe');
+        const code = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+        await store.setSetting(LINK_CODE_KEY, `${code}:${Date.now() + 15 * 60 * 1000}`);
+        res.json({ url: `https://t.me/${me.username}?start=${code}`, bot: me.username });
+      } catch (err) {
+        res.status(502).json({ error: `تعذر الاتصال بتيليجرام: ${err.message}` });
+      }
+    })
+  );
+
+  app.delete(
+    '/api/admin/telegram/chats/:id',
+    requireAdmin,
+    asyncHandler(async (req, res) => {
+      const chats = (await getAdminChats(store)).filter((c) => String(c.id) !== String(req.params.id));
+      await saveAdminChats(store, chats);
+      res.json({ ok: true });
+    })
+  );
+
+  app.post(
+    '/api/admin/telegram/test',
+    requireAdmin,
+    asyncHandler(async (req, res) => {
+      const sent = await notifyAdmins(store, `👋 رسالة تجربة من لوحة الأدمن — البوت شغّال.\n(${escapeHtml(req.user.full_name || req.user.username)})`);
+      if (!sent) return res.status(400).json({ error: 'مفيش حساب تيليجرام مربوط، أو الإرسال فشل' });
+      res.json({ ok: true, sent });
+    })
+  );
+
+  // Login history for the admin panel (?flagged=1 → suspicious only, ?username=…)
+  app.get(
+    '/api/admin/login-events',
+    requireAdmin,
+    asyncHandler(async (req, res) => {
+      try {
+        const events = await store.listLoginEvents({
+          limit: Math.min(200, Number(req.query.limit) || 50),
+          username: req.query.username ? String(req.query.username) : undefined,
+          flaggedOnly: req.query.flagged === '1',
+        });
+        res.json({ events });
+      } catch (err) {
+        res.json({ events: [], setupNeeded: Boolean(err.schemaMissing), detail: err.message });
+      }
     })
   );
 

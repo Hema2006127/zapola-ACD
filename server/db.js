@@ -163,6 +163,27 @@ export function initDatabase() {
       PRIMARY KEY (user_id, lesson_id)
     );
     CREATE INDEX IF NOT EXISTS idx_lesson_activity_lesson ON lesson_activity(lesson_id);
+
+    -- Every login attempt (who, when, from where, which device) + suspicious-activity flags
+    CREATE TABLE IF NOT EXISTS login_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      username TEXT NOT NULL DEFAULT '',
+      full_name TEXT NOT NULL DEFAULT '',
+      role TEXT NOT NULL DEFAULT '',
+      success INTEGER NOT NULL DEFAULT 0,
+      reason TEXT NOT NULL DEFAULT '',
+      ip TEXT NOT NULL DEFAULT '',
+      country TEXT NOT NULL DEFAULT '',
+      city TEXT NOT NULL DEFAULT '',
+      device TEXT NOT NULL DEFAULT '',
+      user_agent TEXT NOT NULL DEFAULT '',
+      flag TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_login_events_user ON login_events(username, created_at);
+    CREATE INDEX IF NOT EXISTS idx_login_events_ip ON login_events(ip, created_at);
+    CREATE INDEX IF NOT EXISTS idx_login_events_time ON login_events(created_at);
   `);
 
   // Safe migrations for existing databases
