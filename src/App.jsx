@@ -21,6 +21,7 @@ import {
 import { apiRequest } from './lib/api';
 import LoginModal from './components/LoginModal';
 import SignupModal from './components/SignupModal';
+import DuaReminder from './components/DuaReminder';
 import { readCache, writeCache } from './lib/localCache';
 import { getTheme, setTheme } from './lib/theme';
 
@@ -365,6 +366,8 @@ export default function App() {
           )}
         </AnimatePresence>
       </header>
+
+      <DuaReminder />
 
       {/* Main Content Area */}
       <main style={{ flex: 1 }}>
