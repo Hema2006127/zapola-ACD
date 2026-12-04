@@ -76,10 +76,9 @@ export default function DuaReminder() {
             >
               🎓
             </motion.div>
-            <h2 style={{ margin: '1rem 0 0.4rem', fontSize: '1.7rem', color: 'var(--navy-deep, #122338)', fontWeight: 900 }}>
+            <h2 style={{ margin: '1rem 0 1.3rem', fontSize: '1.7rem', color: 'var(--navy-deep, #122338)', fontWeight: 900 }}>
               ادعي لزعبوله يتخرج 🤲
             </h2>
-            <p style={{ margin: '0 0 1.3rem', color: 'var(--muted, #64748b)', fontWeight: 600 }}>دعوة صغيرة منك تفرق كتير ❤️</p>
             <button type="button" className="btn btn-primary" onClick={() => setOpen(false)} style={{ minWidth: '140px', justifyContent: 'center' }}>
               يا رب 🤲
             </button>
