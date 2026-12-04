@@ -33,7 +33,39 @@ async function get(url, ms = 8000) {
   return fetch(url, { headers: UA, redirect: 'follow', signal: AbortSignal.timeout(ms) });
 }
 
-// One folder page → its files and sub-folders
+// One folder page → its files and sub-folders (cached for a few minutes: students click around a lot)
+const folderCache = new Map(); // id → { at, items }
+const FOLDER_CACHE_MS = 5 * 60 * 1000;
+export async function readFolderCached(id) {
+  const hit = folderCache.get(id);
+  if (hit && Date.now() - hit.at < FOLDER_CACHE_MS) return hit.items;
+  const items = await readFolder(id);
+  folderCache.set(id, { at: Date.now(), items });
+  if (folderCache.size > 300) folderCache.delete(folderCache.keys().next().value);
+  return items;
+}
+
+// Is `targetId` the folder `rootId` itself or somewhere inside it?
+export async function folderIsInside(rootId, targetId) {
+  if (rootId === targetId) return true;
+  const queue = [rootId];
+  const seen = new Set();
+  while (queue.length && seen.size < MAX_FOLDERS) {
+    const id = queue.shift();
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const items = (await readFolderCached(id)) || [];
+    for (const it of items) {
+      if (!it.isFolder) continue;
+      if (it.id === targetId) return true;
+      queue.push(it.id);
+    }
+  }
+  return false;
+}
+
+export { classify as classifyDriveItem };
+
 async function readFolder(id) {
   const res = await get(`https://drive.google.com/embeddedfolderview?id=${encodeURIComponent(id)}`);
   if (!res.ok) return null;

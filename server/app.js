@@ -10,7 +10,16 @@ import multer from 'multer';
 import { AUTH_COOKIE_NAME, attachUser, authCookieOptions, isStaff, requireAdmin, requireAuth, requireStaff, signAuthToken } from './auth.js';
 import { driveFileDownloadUrl, extractYouTubeId, normalizeDownloadUrl, parseGoogleDriveUrl, sanitizeText } from './utils.js';
 import { getYouTubeStoryboard } from './youtubeStoryboard.js';
-import { applyDriveCounts, needsCheck, publicDriveInfo, readDriveInfoMap, refreshDriveInfo } from './driveInfo.js';
+import {
+  applyDriveCounts,
+  classifyDriveItem,
+  folderIsInside,
+  needsCheck,
+  publicDriveInfo,
+  readDriveInfoMap,
+  readFolderCached,
+  refreshDriveInfo,
+} from './driveInfo.js';
 import { DEFAULT_ADMIN_PASSWORD, MIN_PASSWORD_LENGTH } from './config.js';
 import { createRateLimiter } from './rateLimit.js';
 import { trackLogin } from './security.js';
@@ -514,6 +523,34 @@ export function createApp(store) {
       }
       res.setHeader('Cache-Control', 'private, no-store');
       res.json({ url });
+    })
+  );
+
+  // Browse a Drive-folder lesson inside the platform (instead of Drive's own page).
+  // ?folder=<id> opens a sub-folder; it must be inside the lesson's folder.
+  app.get(
+    '/api/lessons/:id/drive-folder',
+    requireAuth,
+    asyncHandler(async (req, res) => {
+      const { lesson, hasAccess } = await store.getLessonWithAccess(Number(req.params.id), req.user);
+      if (!lesson || lesson.type !== 'drive') return res.status(404).json({ error: 'الدرس غير موجود' });
+      if (!hasAccess) return res.status(403).json({ error: 'غير مصرح لك بالوصول لهذا الكورس' });
+      const rootId = String(lesson.drive_url || '').match(/embeddedfolderview\?id=([^&#]+)/)?.[1];
+      if (!rootId) return res.status(400).json({ error: 'الدرس ده مش فولدر' });
+      const target = String(req.query.folder || rootId);
+      if (!/^[A-Za-z0-9_-]{10,}$/.test(target)) return res.status(400).json({ error: 'فولدر غير صالح' });
+      if (!(await folderIsInside(rootId, target))) return res.status(404).json({ error: 'الفولدر ده مش جوه الدرس' });
+      const items = await readFolderCached(target);
+      if (!items) {
+        return res.status(403).json({ error: 'الفولدر ده مش متشارك للكل على جوجل درايف — كلّم المعلم', notPublic: true });
+      }
+      res.setHeader('Cache-Control', 'private, max-age=120');
+      res.json({
+        items: items
+          .map((it) => ({ id: it.id, name: it.name, type: it.isFolder ? 'folder' : classifyDriveItem(it.name, it.mime) }))
+          // folders first, then natural order ("lec 2" before "lec 10")
+          .sort((a, b) => (b.type === 'folder') - (a.type === 'folder') || a.name.localeCompare(b.name, undefined, { numeric: true })),
+      });
     })
   );
 
