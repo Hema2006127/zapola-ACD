@@ -26,6 +26,10 @@ export function createSqliteStore() {
       return getSetting(key, fallback);
     },
 
+    async listDriveLessons() {
+      return db.prepare("SELECT id, course_id, drive_url FROM lessons WHERE type = 'drive'").all();
+    },
+
     async getSettingFresh(key, fallback = '') {
       return getSetting(key, fallback);
     },

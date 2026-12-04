@@ -21,7 +21,7 @@ import {
 import ProtectedVideoPlayer from './ProtectedVideoPlayer';
 import LessonDownloadButton from './LessonDownloadButton';
 const ProtectedPdfViewer = lazy(() => import('./ProtectedPdfViewer'));
-import DriveViewer, { DRIVE_KIND_LABEL, driveKind } from './DriveViewer';
+import DriveViewer, { DEFAULT_DRIVE_LABELS, driveContentLabel } from './DriveViewer';
 import { apiRequest } from '../lib/api';
 
 // Lessons grouped by folder: lessons without a folder first, then each folder in order.
@@ -181,7 +181,15 @@ export default function CoursePlayerView({ courseId, user, onBack, onOpenLogin, 
                     ) : lesson.type === 'video' ? (
                       <PlayCircle size={17} />
                     ) : lesson.type === 'drive' ? (
-                      <HardDrive size={16} />
+                      lesson.drive_info?.kind === 'video' ? (
+                        <PlayCircle size={17} />
+                      ) : lesson.drive_info?.kind === 'pdf' ? (
+                        <FileText size={16} />
+                      ) : lesson.drive_info?.kind === 'folder' ? (
+                        <Folder size={16} />
+                      ) : (
+                        <HardDrive size={16} />
+                      )
                     ) : (
                       <FileText size={16} />
                     )}
@@ -192,8 +200,10 @@ export default function CoursePlayerView({ courseId, user, onBack, onOpenLogin, 
                     </div>
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: '3px' }}>
                       <span style={{ fontSize: '0.75rem', color: 'var(--muted)' }}>
-                        {lesson.type === 'video' ? 'فيديو يوتيوب' : lesson.type === 'drive' ? 'Google Drive' : 'ملف PDF'}
-                        {lesson.duration_label ? ` • ${lesson.duration_label}` : ''}
+                        {lesson.type === 'video' ? 'فيديو' : lesson.type === 'drive' ? driveContentLabel(lesson.drive_info, lesson.drive_url) : 'ملف PDF'}
+                        {lesson.duration_label && !DEFAULT_DRIVE_LABELS.includes(lesson.duration_label) && lesson.duration_label !== 'فيديو شرح'
+                          ? ` • ${lesson.duration_label}`
+                          : ''}
                       </span>
                       {lesson.completed && <CheckCircle2 size={14} color="#15803d" />}
                     </div>
@@ -432,7 +442,7 @@ export default function CoursePlayerView({ courseId, user, onBack, onOpenLogin, 
                         {activeLesson.type === 'video'
                           ? 'فيديو يوتيوب محمي'
                           : activeLesson.type === 'drive'
-                          ? DRIVE_KIND_LABEL[driveKind(activeLesson.drive_url)]
+                          ? driveContentLabel(activeLesson.drive_info, activeLesson.drive_url)
                           : 'ملف PDF — متاح للتحميل'}
                       </span>
                       {activeLesson.duration_label && (

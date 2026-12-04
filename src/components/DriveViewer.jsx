@@ -10,6 +10,25 @@ export function driveKind(embedUrl = '') {
 
 export const DRIVE_KIND_LABEL = { file: 'ملف Google Drive', folder: 'مجلد Google Drive', doc: 'مستند Google' };
 
+// What's inside a Drive lesson, read by the server from Drive: "فيديو", "ملف PDF", "فولدر: 3 فيديو • 4 PDF"…
+export function driveContentLabel(info, embedUrl = '') {
+  if (!info || info.public === false) return DRIVE_KIND_LABEL[driveKind(embedUrl)] || 'Google Drive';
+  if (info.kind === 'video') return 'فيديو';
+  if (info.kind === 'pdf') return 'ملف PDF';
+  if (info.kind === 'doc') return 'مستند Google';
+  if (info.kind === 'folder') {
+    const parts = [];
+    if (info.videos) parts.push(`${info.videos} فيديو`);
+    if (info.pdfs) parts.push(`${info.pdfs} PDF`);
+    if (info.files) parts.push(`${info.files} ملف`);
+    return parts.length ? `فولدر: ${parts.join(' • ')}` : 'فولدر';
+  }
+  return 'ملف';
+}
+
+// The old automatic labels saved with Drive lessons ("ملف من Google Drive"…) add nothing next to the above
+export const DEFAULT_DRIVE_LABELS = ['ملف من Google Drive', 'مجلد Google Drive', 'مستند Google'];
+
 // Embeds a Google Drive file / folder / Google Doc inside the lesson page.
 // Viewing time is tracked like PDFs (only while the tab is visible).
 export default function DriveViewer({ lessonId, title, embedUrl }) {

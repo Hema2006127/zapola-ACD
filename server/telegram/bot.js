@@ -19,6 +19,7 @@ import {
   tg,
 } from './api.js';
 import { reasonLabel } from '../security.js';
+import { refreshDriveInfo } from '../driveInfo.js';
 
 const ADMIN = { id: 0, role: 'admin' }; // reads courses the way the admin panel does (drafts included)
 const STATE_KEY = (chatId) => `telegram_state:${chatId}`;
@@ -327,6 +328,7 @@ async function addItem(store, target, item) {
     const label = { file: 'ملف من Google Drive', folder: 'مجلد Google Drive', doc: 'مستند Google' }[item.driveKind] || 'Google Drive';
     const title = item.title || label;
     await store.createLesson({ ...base, title, type: 'drive', drive_url: item.embedUrl, duration_label: label });
+    await refreshDriveInfo(store, [item.embedUrl]).catch(() => {});
     return `📂 ${title}`;
   }
   if (item.kind === 'pdf') {

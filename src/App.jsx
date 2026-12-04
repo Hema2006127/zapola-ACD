@@ -688,10 +688,16 @@ export default function App() {
                               <FileText size={15} color="#163f34" />
                               {course.pdf_count} ملف PDF
                             </span>
+                            {course.file_count > 0 && (
+                              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
+                                <HardDrive size={15} color="#166534" />
+                                {course.file_count} ملف
+                              </span>
+                            )}
                             {course.drive_count > 0 && (
                               <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
                                 <HardDrive size={15} color="#166534" />
-                                {course.drive_count} درايف
+                                {course.drive_count} درس
                               </span>
                             )}
                           </div>

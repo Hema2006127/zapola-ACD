@@ -10,6 +10,7 @@ import multer from 'multer';
 import { AUTH_COOKIE_NAME, attachUser, authCookieOptions, isStaff, requireAdmin, requireAuth, requireStaff, signAuthToken } from './auth.js';
 import { driveFileDownloadUrl, extractYouTubeId, normalizeDownloadUrl, parseGoogleDriveUrl, sanitizeText } from './utils.js';
 import { getYouTubeStoryboard } from './youtubeStoryboard.js';
+import { applyDriveCounts, needsCheck, publicDriveInfo, readDriveInfoMap, refreshDriveInfo } from './driveInfo.js';
 import { DEFAULT_ADMIN_PASSWORD, MIN_PASSWORD_LENGTH } from './config.js';
 import { createRateLimiter } from './rateLimit.js';
 import { trackLogin } from './security.js';
@@ -116,6 +117,31 @@ const asyncHandler = (fn) => (req, res, next) => Promise.resolve(fn(req, res, ne
 export function createApp(store) {
   const app = express();
 
+  // ---- What's inside each Google Drive link (video / PDF / folder contents) ----
+  let driveLessonsCache = null; // { at, list }
+  let driveRefresh = null; // one background check at a time
+  async function driveContext() {
+    if (!driveLessonsCache || Date.now() - driveLessonsCache.at > 60_000) {
+      let list = [];
+      try {
+        list = await store.listDriveLessons();
+      } catch {
+        list = [];
+      }
+      driveLessonsCache = { at: Date.now(), list };
+    }
+    const list = driveLessonsCache.list;
+    const map = await readDriveInfoMap(store);
+    // links never checked (or due for a re-check) are read from Drive in the background
+    const due = list.map((l) => l.drive_url).filter((u) => needsCheck(map[u]));
+    if (due.length && !driveRefresh) {
+      driveRefresh = runInBackground(() => refreshDriveInfo(store, due.slice(0, 40))).finally(() => {
+        driveRefresh = null;
+      });
+    }
+    return { list, map };
+  }
+
   // section_id from a request → null (no folder), the id (folder of this course), or false (invalid)
   async function resolveSectionId(courseId, raw) {
     if (raw === undefined || raw === null || raw === '' || Number(raw) === 0) return null;
@@ -132,7 +158,12 @@ export function createApp(store) {
 
   // Any admin change (course, lesson, folder…) clears the server's catalog cache
   app.use('/api/admin', (req, res, next) => {
-    if (req.method !== 'GET') res.on('finish', () => store.clearCatalogCache?.());
+    if (req.method !== 'GET') {
+      res.on('finish', () => {
+        store.clearCatalogCache?.();
+        driveLessonsCache = null;
+      });
+    }
     next();
   });
 
@@ -328,7 +359,10 @@ export function createApp(store) {
     '/api/courses',
     asyncHandler(async (req, res) => {
       const courses = await store.listCoursesWithSummary(req.user);
-      res.json({ courses });
+      const { list, map } = await driveContext();
+      res.json({
+        courses: courses.map((c) => applyDriveCounts(c, list.filter((l) => Number(l.course_id) === Number(c.id)), map)),
+      });
     })
   );
 
@@ -339,6 +373,11 @@ export function createApp(store) {
       if (!courseId) return res.status(400).json({ error: 'معرف الكورس غير صالح' });
       const course = await store.getCourseDetail(courseId, req.user);
       if (!course) return res.status(404).json({ error: 'الكورس غير موجود' });
+      const { list, map } = await driveContext();
+      const urlById = new Map(list.map((l) => [Number(l.id), l.drive_url]));
+      course.lessons = course.lessons.map((l) =>
+        l.type === 'drive' ? { ...l, drive_info: publicDriveInfo(map[urlById.get(Number(l.id))]) } : l
+      );
       res.json({ course });
     })
   );
@@ -709,7 +748,13 @@ export function createApp(store) {
           drive_url: drive.embedUrl,
           duration_label: sanitizeText(req.body?.duration_label, 60) || defaultLabel,
         });
-        res.status(201).json({ lesson });
+        let drive_info = null;
+        try {
+          drive_info = publicDriveInfo((await refreshDriveInfo(store, [drive.embedUrl]))[drive.embedUrl]);
+        } catch {
+          drive_info = null;
+        }
+        res.status(201).json({ lesson: { ...lesson, drive_info } });
       } catch (err) {
         if (/drive_url|lessons_type_check|check constraint/i.test(err.message)) {
           return res.status(503).json({ error: 'دروس Google Drive غير مفعّلة بعد — شغّل ملف supabase/schema.sql في Supabase SQL Editor' });
@@ -801,6 +846,22 @@ export function createApp(store) {
         pdf_size: saved.size,
       });
       res.status(201).json({ lesson });
+    })
+  );
+
+  // Re-read every Drive link now (e.g. after adding files to a Drive folder)
+  app.post(
+    '/api/admin/drive-info/refresh',
+    requireAdmin,
+    asyncHandler(async (_req, res) => {
+      const list = await store.listDriveLessons();
+      const map = await refreshDriveInfo(store, list.map((l) => l.drive_url));
+      const infos = list.map((l) => map[l.drive_url]).filter(Boolean);
+      res.json({
+        checked: list.length,
+        notPublic: infos.filter((i) => i.public === false).length,
+        failed: infos.filter((i) => i.failed).length,
+      });
     })
   );
 

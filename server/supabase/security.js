@@ -1,4 +1,4 @@
-import { assertOk } from './client.js';
+import { assertOk, fetchAllRows } from './client.js';
 
 const KEEP_DAYS = 90;
 
@@ -11,6 +11,13 @@ function tableError(context, error) {
 // Login history (who, when, from where, which device) + uncached settings reads for the Telegram bot.
 export function createSecurityQueries({ supabase }) {
   return {
+    async listDriveLessons() {
+      return fetchAllRows(
+        () => supabase.from('lessons').select('id, course_id, drive_url').eq('type', 'drive').order('id'),
+        'listDriveLessons'
+      );
+    },
+
     // The normal getSetting is cached for 30s per server instance; the bot's state must be read fresh.
     async getSettingFresh(key, fallback = '') {
       const row = assertOk(await supabase.from('settings').select('value').eq('key', key).maybeSingle(), 'getSettingFresh');

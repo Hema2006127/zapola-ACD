@@ -40,6 +40,7 @@ import LoginLog from './LoginLog';
 import { apiRequest } from '../lib/api';
 import { compressImage } from '../lib/compressImage';
 import { uploadPdfLesson, pdfTitleFromName } from '../lib/uploadPdf';
+import { driveContentLabel } from './DriveViewer';
 
 function generatePassword(len = 8) {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
@@ -822,7 +823,8 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
                       <div>
                         <div style={{ fontWeight: 700, fontSize: '0.95rem', color: 'var(--navy-deep)' }}>{c.title}</div>
                         <div style={{ fontSize: '0.78rem', color: 'var(--muted)' }}>
-                          {c.video_count} فيديو • {c.pdf_count} PDF{c.drive_count ? ` • ${c.drive_count} درايف` : ''} •{' '}
+                          {c.video_count} فيديو • {c.pdf_count} PDF{c.file_count ? ` • ${c.file_count} ملف` : ''}
+                          {c.drive_count ? ` • ${c.drive_count} درس درايف مش متقري` : ''} •{' '}
                           {c.is_published ? 'منشور' : 'مسودة'}
                         </div>
                       </div>
@@ -1025,9 +1027,39 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
 
                 {/* Lessons List — grouped by folder */}
                 <div className="classic-card" style={{ padding: '1.15rem' }}>
-                  <h3 className="font-classic" style={{ margin: '0 0 0.85rem', fontSize: '1.25rem', color: 'var(--navy-deep)' }}>
-                    دروس: {courseDetail.title} ({courseDetail.lessons?.length || 0})
-                  </h3>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap', marginBottom: '0.85rem' }}>
+                    <h3 className="font-classic" style={{ margin: 0, fontSize: '1.25rem', color: 'var(--navy-deep)' }}>
+                      دروس: {courseDetail.title} ({courseDetail.lessons?.length || 0})
+                    </h3>
+                    {courseDetail.lessons?.some((l) => l.type === 'drive') && (
+                      <button
+                        type="button"
+                        className="btn btn-outline btn-sm"
+                        disabled={lessonBusy}
+                        title="بعد ما تضيف ملفات في فولدر درايف أو تغيّر المشاركة"
+                        onClick={async () => {
+                          setLessonBusy(true);
+                          try {
+                            const r = await apiRequest('/api/admin/drive-info/refresh', { method: 'POST' });
+                            await loadSelectedCourse(selectedCourseId);
+                            await onCoursesChanged();
+                            showToast(
+                              r.notPublic
+                                ? `اتفحص ${r.checked} لينك — ${r.notPublic} منهم مش متشاركين للكل ⚠️`
+                                : `اتفحص ${r.checked} لينك درايف ✅`
+                            );
+                          } catch (err) {
+                            showToast(err.message);
+                          } finally {
+                            setLessonBusy(false);
+                          }
+                        }}
+                      >
+                        <HardDrive size={15} />
+                        <span>إعادة فحص لينكات درايف</span>
+                      </button>
+                    )}
+                  </div>
                   {courseDetail.lessons?.length === 0 && (courseDetail.sections || []).length === 0 ? (
                     <p style={{ color: 'var(--muted)', margin: 0 }}>لا توجد دروس بعد في هذا الكورس.</p>
                   ) : (
@@ -1105,9 +1137,19 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
                                         {l.type === 'video' ? (
                                           `YouTube ID: ${l.youtube_id}`
                                         ) : l.type === 'drive' ? (
-                                          <a href={l.drive_url} target="_blank" rel="noopener noreferrer" style={{ color: 'inherit' }}>
-                                            Google Drive ↗
-                                          </a>
+                                          <>
+                                            <a href={l.drive_url} target="_blank" rel="noopener noreferrer" style={{ color: 'inherit' }}>
+                                              {driveContentLabel(l.drive_info, l.drive_url)} ↗
+                                            </a>
+                                            {l.drive_info?.public === false && (
+                                              <span
+                                                style={{ color: 'var(--red-text)', fontWeight: 700, marginInlineStart: '6px' }}
+                                                title='في درايف: Share ← General access ← "Anyone with the link"'
+                                              >
+                                                ⚠️ مش متشارك للكل — الطلاب مش هيقدروا يفتحوه
+                                              </span>
+                                            )}
+                                          </>
                                         ) : (
                                           l.pdf_original_name || 'PDF'
                                         )}{' '}
