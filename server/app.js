@@ -7,8 +7,9 @@ import express from 'express';
 import cookieParser from 'cookie-parser';
 import bcrypt from 'bcryptjs';
 import multer from 'multer';
-import { AUTH_COOKIE_NAME, attachUser, authCookieOptions, requireAdmin, requireAuth, requireStaff, signAuthToken } from './auth.js';
-import { extractYouTubeId, parseGoogleDriveUrl, sanitizeText } from './utils.js';
+import { AUTH_COOKIE_NAME, attachUser, authCookieOptions, isStaff, requireAdmin, requireAuth, requireStaff, signAuthToken } from './auth.js';
+import { driveFileDownloadUrl, extractYouTubeId, normalizeDownloadUrl, parseGoogleDriveUrl, sanitizeText } from './utils.js';
+import { getYouTubeStoryboard } from './youtubeStoryboard.js';
 import { DEFAULT_ADMIN_PASSWORD, MIN_PASSWORD_LENGTH } from './config.js';
 import { createRateLimiter } from './rateLimit.js';
 import { trackLogin } from './security.js';
@@ -23,7 +24,13 @@ import {
   tg,
   webhookSecret,
 } from './telegram/api.js';
-import { BOT_COMMANDS, buildAccessRequestNotification, buildSignupNotification, handleTelegramUpdate } from './telegram/bot.js';
+import {
+  BOT_COMMANDS,
+  buildAccessRequestNotification,
+  buildDownloadRequestNotification,
+  buildSignupNotification,
+  handleTelegramUpdate,
+} from './telegram/bot.js';
 
 // Brute-force protection: failed logins are counted per IP and per username.
 const loginIpLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 20 });
@@ -262,6 +269,7 @@ export function createApp(store) {
           username: user.username,
           phone: user.phone,
           role: user.role,
+          download_status: user.download_status || 'none',
         },
       });
     })
@@ -286,6 +294,7 @@ export function createApp(store) {
         username: req.user.username,
         phone: req.user.phone,
         role: req.user.role,
+        download_status: req.user.download_status || 'none',
       },
     });
   });
@@ -420,6 +429,66 @@ export function createApp(store) {
         })
       );
       res.json({ ok: true, tracked: true });
+    })
+  );
+
+  // ---- Downloads: a student asks once; when the teacher approves, they can download every lesson that
+  // has a download link (or is a Google Drive file) in all the courses they have access to.
+  app.post(
+    '/api/my/download-request',
+    requireAuth,
+    asyncHandler(async (req, res) => {
+      if (req.user.role !== 'student') return res.json({ ok: true, status: 'approved' });
+      const current = req.user.download_status || 'none';
+      if (current === 'approved' || current === 'pending') return res.json({ ok: true, status: current });
+      try {
+        await store.setDownloadStatus(req.user.id, 'pending');
+      } catch (err) {
+        if (err.schemaMissing) return res.status(503).json({ error: 'التنزيل مش مفعّل لسه — تواصل مع المعلم', detail: err.message });
+        throw err;
+      }
+      runInBackground(() => {
+        const m = buildDownloadRequestNotification(req.user);
+        return notifyAdmins(store, m.text, { reply_markup: m.reply_markup });
+      });
+      res.status(201).json({ ok: true, status: 'pending' });
+    })
+  );
+
+  app.get(
+    '/api/lessons/:id/download',
+    requireAuth,
+    asyncHandler(async (req, res) => {
+      const lessonId = Number(req.params.id);
+      const { lesson, hasAccess } = await store.getLessonWithAccess(lessonId, req.user);
+      if (!lesson) return res.status(404).json({ error: 'الدرس غير موجود' });
+      if (!hasAccess) return res.status(403).json({ error: 'غير مصرح لك بالوصول لهذا الكورس' });
+      if (!isStaff(req.user) && req.user.download_status !== 'approved') {
+        return res.status(403).json({ error: 'محتاج إذن تنزيل من المعلم الأول', needsPermission: true });
+      }
+      const url = lesson.download_url || (lesson.type === 'drive' ? driveFileDownloadUrl(lesson.drive_url) : null);
+      if (!url) return res.status(404).json({ error: 'الدرس ده مفيهوش لينك تنزيل' });
+      if (req.user.role === 'student') {
+        await safeTrack('trackDownload', () =>
+          store.trackLessonActivity({ userId: req.user.id, lessonId, courseId: lesson.course_id, downloads: 1 })
+        );
+      }
+      res.setHeader('Cache-Control', 'private, no-store');
+      res.json({ url });
+    })
+  );
+
+  // Seek-bar preview frames for a YouTube lesson (null when YouTube doesn't provide them)
+  app.get(
+    '/api/lessons/:id/storyboard',
+    requireAuth,
+    asyncHandler(async (req, res) => {
+      const { lesson, hasAccess } = await store.getLessonWithAccess(Number(req.params.id), req.user);
+      if (!lesson || lesson.type !== 'video') return res.status(404).json({ error: 'الدرس غير موجود' });
+      if (!hasAccess) return res.status(403).json({ error: 'غير مصرح لك بالوصول لهذا الكورس' });
+      const storyboard = await getYouTubeStoryboard(lesson.youtube_id);
+      res.setHeader('Cache-Control', storyboard ? 'private, max-age=3600' : 'private, no-store');
+      res.json({ storyboard });
     })
   );
 
@@ -592,6 +661,8 @@ export function createApp(store) {
 
       if (!title) return res.status(400).json({ error: 'عنوان الفيديو مطلوب' });
       if (!youtube_id) return res.status(400).json({ error: 'رابط اليوتيوب غير صحيح — يرجى لصق رابط فيديو يوتيوب صالح' });
+      const download_url = normalizeDownloadUrl(req.body?.download_url);
+      if (download_url === null) return res.status(400).json({ error: 'لينك التنزيل غير صحيح — الصق لينك جوجل درايف أو أي لينك يبدأ بـ https' });
 
       const section_id = await resolveSectionId(course_id, req.body?.section_id);
       if (section_id === false) return res.status(400).json({ error: 'الفولدر غير موجود في هذا الكورس' });
@@ -604,6 +675,7 @@ export function createApp(store) {
         type: 'video',
         youtube_id,
         duration_label: sanitizeText(req.body?.duration_label, 60) || 'فيديو شرح',
+        download_url,
       });
       res.status(201).json({ lesson });
     })
@@ -917,6 +989,40 @@ export function createApp(store) {
       const ok = await store.resolveAccessRequest(Number(req.params.id), status);
       if (!ok) return res.status(404).json({ error: 'الطلب غير موجود' });
       res.json({ ok: true, status });
+    })
+  );
+
+  app.put(
+    '/api/admin/students/:id/download',
+    requireAdmin,
+    asyncHandler(async (req, res) => {
+      const status = String(req.body?.status || '');
+      if (!['none', 'pending', 'approved', 'rejected'].includes(status)) return res.status(400).json({ error: 'حالة غير صالحة' });
+      try {
+        const ok = await store.setDownloadStatus(Number(req.params.id), status);
+        if (!ok) return res.status(404).json({ error: 'الطالب غير موجود' });
+      } catch (err) {
+        if (err.schemaMissing) return res.status(503).json({ error: 'التنزيل مش مفعّل لسه — شغّل ملف supabase/schema.sql في Supabase SQL Editor' });
+        throw err;
+      }
+      res.json({ ok: true, status });
+    })
+  );
+
+  app.put(
+    '/api/admin/lessons/:id/download-url',
+    requireAdmin,
+    asyncHandler(async (req, res) => {
+      const url = normalizeDownloadUrl(req.body?.download_url);
+      if (url === null) return res.status(400).json({ error: 'لينك التنزيل غير صحيح — الصق لينك جوجل درايف أو أي لينك يبدأ بـ https' });
+      try {
+        const ok = await store.setLessonDownloadUrl(Number(req.params.id), url);
+        if (!ok) return res.status(404).json({ error: 'الدرس غير موجود' });
+      } catch (err) {
+        if (err.schemaMissing) return res.status(503).json({ error: 'التنزيل مش مفعّل لسه — شغّل ملف supabase/schema.sql في Supabase SQL Editor' });
+        throw err;
+      }
+      res.json({ ok: true, download_url: url });
     })
   );
 

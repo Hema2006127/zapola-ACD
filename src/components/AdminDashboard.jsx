@@ -30,6 +30,7 @@ import {
   FolderPlus,
   ArrowUp,
   ArrowDown,
+  Download,
 } from 'lucide-react';
 import Modal from './Modal';
 import AdminAnalytics from './AdminAnalytics';
@@ -82,7 +83,7 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
   // Lessons management inside selected course
   const [selectedCourseId, setSelectedCourseId] = useState(null);
   const [courseDetail, setCourseDetail] = useState(null);
-  const [videoForm, setVideoForm] = useState({ title: '', youtube_url: '', duration_label: '', description: '' });
+  const [videoForm, setVideoForm] = useState({ title: '', youtube_url: '', duration_label: '', description: '', download_url: '' });
   const [pdfForm, setPdfForm] = useState({ title: '', description: '', files: [] });
   const [pdfProgress, setPdfProgress] = useState(''); // "جاري رفع 2 من 5"
   const [driveForm, setDriveForm] = useState({ title: '', drive_url: '', duration_label: '', description: '' });
@@ -273,7 +274,7 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
         method: 'POST',
         body: JSON.stringify({ ...videoForm, section_id: targetSectionId || null }),
       });
-      setVideoForm({ title: '', youtube_url: '', duration_label: '', description: '' });
+      setVideoForm({ title: '', youtube_url: '', duration_label: '', description: '', download_url: '' });
       await loadSelectedCourse(selectedCourseId);
       await onCoursesChanged();
       await loadAdminData();
@@ -516,6 +517,33 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
       await apiRequest(`/api/admin/students/${s.id}/approval`, { method: 'PUT', body: JSON.stringify({ status }) });
       await loadAdminData();
       showToast(status === 'approved' ? `تم قبول ${s.full_name} ✅ — اضغط "تعديل" لتحديد الكورسات المفعّلة له` : `تم رفض حساب ${s.full_name}`);
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
+  // Download permission: one per student, valid in every course they have
+  const setDownloadStatus = async (s, status) => {
+    try {
+      await apiRequest(`/api/admin/students/${s.id}/download`, { method: 'PUT', body: JSON.stringify({ status }) });
+      await loadAdminData();
+      showToast(status === 'approved' ? `${s.full_name} يقدر ينزّل دلوقتي ⬇️` : status === 'rejected' ? 'اترفض طلب التنزيل' : `اتمنع ${s.full_name} من التنزيل`);
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
+  // Optional download link of a lesson (shown only to students allowed to download)
+  const editDownloadUrl = async (lesson) => {
+    const value = window.prompt(
+      'لينك التنزيل للدرس ده (لينك جوجل درايف للفيديو أو أي لينك https).\nسيبه فاضي عشان تشيل التنزيل.',
+      lesson.download_url || ''
+    );
+    if (value === null) return;
+    try {
+      await apiRequest(`/api/admin/lessons/${lesson.id}/download-url`, { method: 'PUT', body: JSON.stringify({ download_url: value }) });
+      await loadSelectedCourse(selectedCourseId);
+      showToast(value.trim() ? 'اتحفظ لينك التنزيل ✅' : 'اتشال لينك التنزيل');
     } catch (err) {
       showToast(err.message);
     }
@@ -875,6 +903,14 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
                     <input
                       type="text"
                       className="input"
+                      dir="ltr"
+                      placeholder="لينك تنزيل (اختياري — مثلاً نفس الفيديو على جوجل درايف)"
+                      value={videoForm.download_url}
+                      onChange={(e) => setVideoForm({ ...videoForm, download_url: e.target.value })}
+                    />
+                    <input
+                      type="text"
+                      className="input"
                       placeholder="المدة (اختياري، مثال: 25 دقيقة)"
                       value={videoForm.duration_label}
                       onChange={(e) => setVideoForm({ ...videoForm, duration_label: e.target.value })}
@@ -1102,6 +1138,16 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
                                     <button type="button" title="لتحت" style={iconBtn} disabled={idx === group.lessons.length - 1} onClick={() => moveLesson(l, 'down')}>
                                       <ArrowDown size={14} />
                                     </button>
+                                    {l.type === 'video' && (
+                                      <button
+                                        type="button"
+                                        title={l.download_url ? 'لينك التنزيل (متضاف)' : 'إضافة لينك تنزيل'}
+                                        style={{ ...iconBtn, color: l.download_url ? '#16a34a' : undefined }}
+                                        onClick={() => editDownloadUrl(l)}
+                                      >
+                                        <Download size={14} />
+                                      </button>
+                                    )}
                                     <button type="button" onClick={() => deleteLesson(l.id)} className="btn btn-danger btn-sm">
                                       <Trash2 size={14} />
                                     </button>
@@ -1128,6 +1174,45 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
           <AdminAnalytics />
           <LoginLog />
         </>
+      )}
+
+      {tab === 'students' && students.some((s) => s.download_status === 'pending') && (
+        <div className="classic-card" style={{ padding: '1.25rem', marginBottom: '1rem', borderColor: 'var(--tint-amber-border)' }}>
+          <h3 className="font-classic" style={{ margin: '0 0 0.3rem', fontSize: '1.2rem', color: 'var(--navy-deep)' }}>
+            طلبات إذن التنزيل ({students.filter((s) => s.download_status === 'pending').length})
+          </h3>
+          <p style={{ margin: '0 0 0.85rem', fontSize: '0.84rem', color: 'var(--muted)' }}>
+            لو وافقت، الطالب هيقدر ينزّل الدروس اللي ليها لينك تنزيل في كل الكورسات المشترك فيها.
+          </p>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: '0.75rem' }}>
+            {students
+              .filter((s) => s.download_status === 'pending')
+              .map((s) => (
+                <div
+                  key={s.id}
+                  style={{ border: '1px solid var(--tint-amber-border)', background: 'var(--tint-amber)', borderRadius: '14px', padding: '0.85rem', display: 'flex', flexDirection: 'column', gap: '0.6rem' }}
+                >
+                  <div>
+                    <strong style={{ color: 'var(--navy-deep)' }}>{s.full_name}</strong>
+                    <div style={{ fontSize: '0.8rem', color: 'var(--muted)' }}>
+                      @{s.username}
+                      {s.phone ? ` • ${s.phone}` : ''}
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', gap: '6px' }}>
+                    <button type="button" onClick={() => setDownloadStatus(s, 'approved')} className="btn btn-sm" style={{ flex: 1, background: '#16a34a', color: '#fff' }}>
+                      <CheckCircle2 size={15} />
+                      <span>اسمح بالتنزيل</span>
+                    </button>
+                    <button type="button" onClick={() => setDownloadStatus(s, 'rejected')} className="btn btn-danger btn-sm" style={{ flex: 1 }}>
+                      <XCircle size={15} />
+                      <span>رفض</span>
+                    </button>
+                  </div>
+                </div>
+              ))}
+          </div>
+        </div>
       )}
 
       {tab === 'students' && accessRequests.length > 0 && (
@@ -1312,6 +1397,18 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
                           </button>
                         )}
                       </div>
+                    )}
+                    {approvalOf(s) === 'approved' && (
+                      <button
+                        type="button"
+                        onClick={() => setDownloadStatus(s, s.download_status === 'approved' ? 'none' : 'approved')}
+                        className="btn btn-outline btn-sm"
+                        style={{ color: s.download_status === 'approved' ? 'var(--green-text)' : 'var(--muted)' }}
+                        title="إذن تنزيل الفيديوهات والملفات اللي ليها لينك تنزيل"
+                      >
+                        <Download size={14} />
+                        <span>{s.download_status === 'approved' ? 'التنزيل مسموح — اضغط للمنع' : 'السماح بالتنزيل'}</span>
+                      </button>
                     )}
                     <div style={{ display: 'flex', gap: '6px', borderTop: '1px solid var(--border-warm)', paddingTop: '0.65rem' }}>
                       <button type="button" onClick={() => openEditStudent(s)} className="btn btn-outline btn-sm" style={{ flex: 1 }}>

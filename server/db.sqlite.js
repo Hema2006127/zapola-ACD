@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import bcrypt from 'bcryptjs';
 import { db, initDatabase, getSetting, setSetting, PDF_STORAGE_DIR, COVERS_STORAGE_DIR } from './db.js';
+import { lessonDownloadable } from './utils.js';
 
 function inTransaction(fn) {
   db.exec('BEGIN');
@@ -96,7 +97,7 @@ export function createSqliteStore() {
 
     async findUserById(id) {
       return (
-        db.prepare('SELECT id, full_name, username, phone, role, is_active, approval_status, session_version, notes, created_at FROM users WHERE id = ?').get(id) ||
+        db.prepare('SELECT id, full_name, username, phone, role, is_active, approval_status, download_status, session_version, notes, created_at FROM users WHERE id = ?').get(id) ||
         null
       );
     },
@@ -186,9 +187,11 @@ export function createSqliteStore() {
         duration_label: l.duration_label,
         sort_order: l.sort_order,
         completed: completedSet.has(Number(l.id)),
+        downloadable: lessonDownloadable(l),
         // Protected fields ONLY returned if enrolled or admin
         ...(hasAccess
           ? {
+              download_url: isAdmin ? l.download_url || '' : undefined,
               youtube_id: l.type === 'video' ? l.youtube_id : undefined,
               drive_url: l.type === 'drive' ? l.drive_url : undefined,
               pdf_original_name: l.type === 'pdf' ? l.pdf_original_name : undefined,
@@ -284,8 +287,8 @@ export function createSqliteStore() {
       const maxOrder = db.prepare('SELECT COALESCE(MAX(sort_order), 0) AS m FROM lessons WHERE course_id = ?').get(data.course_id).m;
       const res = db
         .prepare(
-          `INSERT INTO lessons (course_id, title, description, type, youtube_id, drive_url, duration_label, pdf_filename, pdf_original_name, pdf_size, sort_order, section_id)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          `INSERT INTO lessons (course_id, title, description, type, youtube_id, drive_url, duration_label, pdf_filename, pdf_original_name, pdf_size, sort_order, section_id, download_url)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
         .run(
           data.course_id,
@@ -299,7 +302,8 @@ export function createSqliteStore() {
           data.pdf_original_name || '',
           data.pdf_size || 0,
           Number(maxOrder) + 1,
-          data.section_id || null
+          data.section_id || null,
+          data.download_url || ''
         );
       return db.prepare('SELECT * FROM lessons WHERE id = ?').get(Number(res.lastInsertRowid));
     },
@@ -364,7 +368,7 @@ export function createSqliteStore() {
 
     async listStudents() {
       const students = db
-        .prepare("SELECT id, full_name, username, phone, is_active, approval_status, notes, login_count, last_login_at, created_at FROM users WHERE role = 'student' ORDER BY id DESC")
+        .prepare("SELECT id, full_name, username, phone, is_active, approval_status, download_status, notes, login_count, last_login_at, created_at FROM users WHERE role = 'student' ORDER BY id DESC")
         .all();
       const enrStmt = db.prepare('SELECT course_id FROM enrollments WHERE user_id = ?');
       return students.map((s) => ({
@@ -511,6 +515,15 @@ export function createSqliteStore() {
 
     async deleteStudent(studentId) {
       db.prepare("DELETE FROM users WHERE id = ? AND role = 'student'").run(studentId);
+    },
+
+    // Download permission: 'none' | 'pending' | 'approved' | 'rejected'
+    async setDownloadStatus(studentId, status) {
+      return db.prepare("UPDATE users SET download_status = ? WHERE id = ? AND role = 'student'").run(status, studentId).changes > 0;
+    },
+
+    async setLessonDownloadUrl(lessonId, url) {
+      return db.prepare('UPDATE lessons SET download_url = ? WHERE id = ?').run(url || '', lessonId).changes > 0;
     },
 
     // ---- Assistant accounts (role 'editor'): only add content ----

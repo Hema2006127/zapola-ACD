@@ -155,3 +155,36 @@ export function createSamplePdfBuffer(titleText, subtitleText) {
   pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefPos}\n%%EOF\n`;
   return Buffer.from(pdf, 'utf8');
 }
+
+/**
+ * A lesson's optional "download link" (shown only to students the teacher allowed to download).
+ * Google Drive file links become direct-download links; any other http(s) link is kept as is.
+ * Returns '' for an empty input and null for an invalid one.
+ */
+export function normalizeDownloadUrl(input) {
+  const raw = String(input || '').trim();
+  if (!raw) return '';
+  const drive = driveFileDownloadUrl(raw);
+  if (drive) return drive;
+  try {
+    const url = new URL(raw);
+    return ['http:', 'https:'].includes(url.protocol) ? url.toString().slice(0, 800) : null;
+  } catch {
+    return null;
+  }
+}
+
+// Any Google Drive *file* link (share or preview) → direct download link; null for folders / Docs / other sites
+export function driveFileDownloadUrl(input) {
+  const parsed = parseGoogleDriveUrl(input);
+  if (!parsed || parsed.kind !== 'file') return null;
+  const id = parsed.embedUrl.match(/\/file\/d\/([^/]+)\//)?.[1];
+  return id ? `https://drive.google.com/uc?export=download&id=${id}` : null;
+}
+
+// Can this lesson be downloaded (by a student the teacher allowed)? A link set by the teacher,
+// or a Google Drive file. PDFs have their own download button in the viewer.
+export function lessonDownloadable(lesson) {
+  if (lesson.download_url) return true;
+  return lesson.type === 'drive' && /\/file\/d\//.test(lesson.drive_url || '');
+}

@@ -14,7 +14,7 @@ export default function EditorDashboard({ courses, onCoursesChanged, onPreviewCo
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState('');
   const [progress, setProgress] = useState('');
-  const [video, setVideo] = useState({ title: '', youtube_url: '' });
+  const [video, setVideo] = useState({ title: '', youtube_url: '', download_url: '' });
   const [drive, setDrive] = useState({ title: '', drive_url: '' });
   const [pdf, setPdf] = useState({ title: '', files: [] });
 
@@ -75,7 +75,7 @@ export default function EditorDashboard({ courses, onCoursesChanged, onPreviewCo
     e.preventDefault();
     run(async () => {
       await apiRequest(`/api/admin/courses/${courseId}/videos`, { method: 'POST', body: JSON.stringify({ ...video, section_id: sectionId || null }) });
-      setVideo({ title: '', youtube_url: '' });
+      setVideo({ title: '', youtube_url: '', download_url: '' });
       await afterAdd('اتضاف الفيديو ✅');
     });
   };
@@ -190,6 +190,7 @@ export default function EditorDashboard({ courses, onCoursesChanged, onPreviewCo
               {head(<Video size={18} color="#dc2626" />, 'فيديو يوتيوب')}
               <input className="input" placeholder="عنوان الفيديو" value={video.title} onChange={(e) => setVideo({ ...video, title: e.target.value })} required />
               <input className="input" dir="ltr" placeholder="https://youtu.be/..." value={video.youtube_url} onChange={(e) => setVideo({ ...video, youtube_url: e.target.value })} required />
+              <input className="input" dir="ltr" placeholder="لينك تنزيل (اختياري)" value={video.download_url} onChange={(e) => setVideo({ ...video, download_url: e.target.value })} />
               <button type="submit" className="btn btn-primary btn-sm" disabled={busy || !course}>
                 <PlusCircle size={16} />
                 <span>إضافة الفيديو</span>

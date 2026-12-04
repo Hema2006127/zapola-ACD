@@ -113,6 +113,10 @@ ALTER TABLE public.users ADD COLUMN IF NOT EXISTS approval_status TEXT NOT NULL 
 ALTER TABLE public.users DROP CONSTRAINT IF EXISTS users_approval_status_check;
 ALTER TABLE public.users ADD CONSTRAINT users_approval_status_check CHECK (approval_status IN ('pending', 'approved', 'rejected'));
 
+-- 13. التنزيل: إذن تنزيل لكل طالب (المعلم يوافق عليه) + لينك تنزيل اختياري لكل درس
+ALTER TABLE public.users ADD COLUMN IF NOT EXISTS download_status TEXT NOT NULL DEFAULT 'none';
+ALTER TABLE public.lessons ADD COLUMN IF NOT EXISTS download_url TEXT NOT NULL DEFAULT '';
+
 -- 12. حسابات المساعدين (editor): يضيفوا فيديوهات وملفات للكورسات بس — الأدمن بس اللي يعملهم
 ALTER TABLE public.users DROP CONSTRAINT IF EXISTS users_role_check;
 ALTER TABLE public.users ADD CONSTRAINT users_role_check CHECK (role IN ('admin', 'student', 'editor'));

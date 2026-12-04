@@ -230,6 +230,9 @@ export function initDatabase() {
   migrateUsersForEditorRole();
   migrateLessonsTableForDrive();
   addColumnIfMissing('lessons', 'section_id', 'INTEGER REFERENCES course_sections(id) ON DELETE SET NULL');
+  // Downloads: per-student permission ('none' | 'pending' | 'approved' | 'rejected') + optional link per lesson
+  addColumnIfMissing('users', 'download_status', "TEXT NOT NULL DEFAULT 'none'");
+  addColumnIfMissing('lessons', 'download_url', "TEXT NOT NULL DEFAULT ''");
 
   const defaultSettings = {
     platform_name: 'زعبوله',

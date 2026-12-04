@@ -169,6 +169,7 @@ async function findStudent(store, id) {
 }
 
 const APPROVAL = { pending: '⏳ قيد المراجعة', approved: '✅ مقبول', rejected: '❌ مرفوض' };
+const DOWNLOAD_LABEL = { none: 'مش مسموح', pending: '⏳ طالب إذن', approved: '✅ مسموح', rejected: '❌ اترفض' };
 
 async function studentCard(store, id) {
   const s = await findStudent(store, id);
@@ -182,6 +183,7 @@ async function studentCard(store, id) {
     `الحالة: ${APPROVAL[s.approval_status] || s.approval_status} — ${s.is_active ? 'نشط' : '⏸ موقوف'}`,
     `📚 الكورسات (${titles.length}):${titles.length ? `\n${titles.join('\n')}` : ' مفيش'}`,
     s.login_count !== undefined ? `🔐 دخل ${s.login_count || 0} مرة${s.last_login_at ? ` — آخر مرة ${formatTime(s.last_login_at)}` : ''}` : '',
+    `⬇️ التنزيل: ${DOWNLOAD_LABEL[s.download_status] || DOWNLOAD_LABEL.none}`,
     s.notes ? `📝 ${escapeHtml(short(s.notes, 300))}` : '',
   ];
   return {
@@ -190,6 +192,11 @@ async function studentCard(store, id) {
       s.approval_status !== 'approved' ? [btn('✅ قبول الحساب', `ap:${s.id}:a`), btn('❌ رفض', `ap:${s.id}:r`)] : null,
       [btn('➕ إضافة كورس', `sc:${s.id}`), btn('➖ شيل كورس', `scr:${s.id}`)],
       [s.is_active ? btn('⏸ إيقاف الحساب', `sa:${s.id}:0`) : btn('▶️ تفعيل الحساب', `sa:${s.id}:1`), btn('🚪 خروج من كل الأجهزة', `so:${s.id}`)],
+      s.download_status === 'approved'
+        ? [btn('🚫 امنع التنزيل', `dl:${s.id}:n`)]
+        : s.download_status === 'pending'
+          ? [btn('✅ اسمح بالتنزيل', `dl:${s.id}:a`), btn('❌ رفض التنزيل', `dl:${s.id}:r`)]
+          : [btn('⬇️ اسمح بالتنزيل', `dl:${s.id}:a`)],
       [btn('🔐 سجل دخوله', `sl:${s.id}`), btn('🔙 القائمة', 'm:home')],
     ]),
   };
@@ -244,6 +251,21 @@ function accessRequestMessage(r) {
     reply_markup: kb([[btn('✅ قبول وتفعيل', `ar:${r.user_id}:${r.course_id}:a`), btn('❌ رفض', `ar:${r.user_id}:${r.course_id}:r`)], [btn('👤 ملف الطالب', `st:${r.user_id}`)]]),
   };
 }
+
+function downloadRequestMessage(u) {
+  return {
+    text: [
+      '⬇️ <b>طلب إذن تنزيل</b>',
+      `👤 ${escapeHtml(u.full_name)} (<code>${escapeHtml(u.username)}</code>)`,
+      u.phone ? `📞 <code>${escapeHtml(u.phone)}</code>` : '',
+      'لو وافقت هيقدر ينزّل الفيديوهات والملفات اللي ليها لينك تنزيل في كل الكورسات المشترك فيها.',
+    ]
+      .filter(Boolean)
+      .join('\n'),
+    reply_markup: kb([[btn('✅ اسمح بالتنزيل', `dl:${u.id}:a`), btn('❌ رفض', `dl:${u.id}:r`)], [btn('👤 ملف الطالب', `st:${u.id}`)]]),
+  };
+}
+export const buildDownloadRequestNotification = downloadRequestMessage;
 
 // Used by the API to notify the teacher the moment a student signs up / asks for a course
 export const buildSignupNotification = signupMessage;
@@ -602,6 +624,18 @@ async function handleCallback(store, chatId, cq) {
     case 'st':
       await show(chatId, await studentCard(store, a), message);
       break;
+
+    // download permission: dl:<id>:a (allow) | r (reject) | n (take it back)
+    case 'dl': {
+      const status = { a: 'approved', r: 'rejected', n: 'none' }[b];
+      if (!status) break;
+      const done = await store.setDownloadStatus(Number(a), status);
+      toast = !done ? 'الطالب مش موجود' : status === 'approved' ? 'اتسمح له بالتنزيل ✅' : status === 'rejected' ? 'اترفض طلب التنزيل' : 'اتمنع من التنزيل';
+      if (!done) break;
+      if (message?.text?.startsWith('👤')) await show(chatId, await studentCard(store, a), message);
+      else await closeNotification(chatId, message, status === 'approved' ? '✅ اتسمح له بالتنزيل' : '❌ اترفض');
+      break;
+    }
 
     // sign out everywhere
     case 'so': {

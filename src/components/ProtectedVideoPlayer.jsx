@@ -12,6 +12,7 @@ import {
   Loader2,
 } from 'lucide-react';
 import { useLessonTracker } from '../lib/useLessonTracker';
+import { apiRequest } from '../lib/api';
 
 let ytApiPromise = null;
 function loadYouTubeApi() {
@@ -42,6 +43,9 @@ const WATERMARK_POSITIONS = [
   { bottom: '17%', right: '3%' },
 ];
 
+const YT_CROP = 70; // px of the YouTube frame hidden above and below the visible box
+const previewW = 164; // seek preview width incl. border
+
 function formatTime(seconds) {
   const s = Math.max(0, Math.floor(seconds || 0));
   const h = Math.floor(s / 3600);
@@ -70,7 +74,50 @@ export default function ProtectedVideoPlayer({ lessonId, youtubeId, title, stude
   const [pseudoFullscreen, setPseudoFullscreen] = useState(false);
   const [wmIndex, setWmIndex] = useState(0);
   const [controlsVisible, setControlsVisible] = useState(true);
+  const [ended, setEnded] = useState(false);
+  const [storyboard, setStoryboard] = useState(null);
+  const [hover, setHover] = useState(null); // { x, time } while the pointer is over the seek bar
+  const seekWrapRef = useRef(null);
   const hideTimerRef = useRef(null);
+
+  // Seek-bar preview frames (YouTube storyboards); without them only the time is shown
+  useEffect(() => {
+    let active = true;
+    setStoryboard(null);
+    if (!lessonId) return undefined;
+    apiRequest(`/api/lessons/${lessonId}/storyboard`)
+      .then((data) => active && setStoryboard(data.storyboard || null))
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [lessonId]);
+
+  const updateHover = (clientX) => {
+    const el = seekWrapRef.current;
+    if (!el || !duration) return;
+    const rect = el.getBoundingClientRect();
+    const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
+    setHover({ x: ratio * rect.width, width: rect.width, time: ratio * duration });
+  };
+
+  const previewFrame = (() => {
+    if (!hover || !storyboard || !duration) return null;
+    const sb = storyboard;
+    const perSheet = sb.cols * sb.rows;
+    const idx = Math.min(
+      sb.count - 1,
+      Math.max(0, Math.floor(sb.interval > 0 ? (hover.time * 1000) / sb.interval : (hover.time / duration) * sb.count))
+    );
+    const sheet = Math.floor(idx / perSheet);
+    const within = idx % perSheet;
+    if (!sb.urls[sheet]) return null;
+    return {
+      url: sb.urls[sheet],
+      x: (within % sb.cols) * sb.width,
+      y: Math.floor(within / sb.cols) * sb.height,
+    };
+  })();
 
   // Move watermark periodically so it cannot be cropped out easily
   useEffect(() => {
@@ -98,6 +145,7 @@ export default function ProtectedVideoPlayer({ lessonId, youtubeId, title, stude
     let active = true;
     setReady(false);
     setPlaying(false);
+    setEnded(false);
     setCurrentTime(0);
     setDuration(0);
 
@@ -133,6 +181,8 @@ export default function ProtectedVideoPlayer({ lessonId, youtubeId, title, stude
             if (!active) return;
             const state = event.data;
             setPlaying(state === YT.PlayerState.PLAYING);
+            if (state === YT.PlayerState.ENDED) setEnded(true);
+            else if (state === YT.PlayerState.PLAYING) setEnded(false);
             if (state === YT.PlayerState.PLAYING || state === YT.PlayerState.PAUSED) {
               setDuration(event.target.getDuration() || 0);
             }
@@ -194,6 +244,7 @@ export default function ProtectedVideoPlayer({ lessonId, youtubeId, title, stude
     if (playing) {
       p.pauseVideo();
     } else {
+      if (ended) p.seekTo(0, true);
       p.playVideo();
     }
   };
@@ -306,17 +357,34 @@ export default function ProtectedVideoPlayer({ lessonId, youtubeId, title, stude
         direction: 'rtl',
       }}
     >
-      {/* YouTube Iframe Mount */}
+      {/* YouTube Iframe Mount — 70px taller than the box at the top and bottom: the video itself still
+          fills the box exactly (YouTube letterboxes it), while YouTube's title bar and logo end up in the
+          cropped-off strips, so they never show on play / pause. */}
       <div
         ref={mountRef}
         style={{
           position: 'absolute',
-          inset: 0,
-          width: '100%',
-          height: '100%',
+          left: 0,
+          right: 0,
+          top: `-${YT_CROP}px`,
+          height: `calc(100% + ${YT_CROP * 2}px)`,
           pointerEvents: 'none', // Prevent direct clicks on YouTube share/logo/title
         }}
       />
+
+      {/* End of video: cover YouTube's "more videos" end screen */}
+      {ended && (
+        <div
+          style={{
+            position: 'absolute',
+            inset: 0,
+            zIndex: 6,
+            background: `#09111b url(https://i.ytimg.com/vi/${youtubeId}/hqdefault.jpg) center / cover no-repeat`,
+          }}
+        >
+          <div style={{ position: 'absolute', inset: 0, background: 'rgba(9,17,27,0.72)' }} />
+        </div>
+      )}
 
       {/* Top Shield Overlay (masks YouTube top title/share strip when paused) */}
       <div
@@ -391,9 +459,9 @@ export default function ProtectedVideoPlayer({ lessonId, youtubeId, title, stude
         onDoubleClick={toggleFullscreen}
         onContextMenu={(e) => e.preventDefault()}
         style={{
+          // whole box (controls sit above it), so our play button lands exactly on top of YouTube's
           position: 'absolute',
           inset: 0,
-          bottom: '56px',
           zIndex: 7,
           cursor: 'pointer',
           display: 'flex',
@@ -421,8 +489,8 @@ export default function ProtectedVideoPlayer({ lessonId, youtubeId, title, stude
         {ready && !playing && (
           <div
             style={{
-              width: '68px',
-              height: '68px',
+              width: '84px',
+              height: '84px',
               borderRadius: '50%',
               background: 'rgba(196, 150, 58, 0.92)',
               color: '#fff',
@@ -433,7 +501,7 @@ export default function ProtectedVideoPlayer({ lessonId, youtubeId, title, stude
               border: '2px solid rgba(255,255,255,0.65)',
             }}
           >
-            <Play size={30} fill="#fff" style={{ marginRight: '-3px' }} />
+            {ended ? <RotateCcw size={34} /> : <Play size={34} fill="#fff" style={{ marginRight: '-3px' }} />}
           </div>
         )}
       </div>
@@ -461,18 +529,74 @@ export default function ProtectedVideoPlayer({ lessonId, youtubeId, title, stude
           <span style={{ color: '#cbd5e1', fontSize: '0.75rem', minWidth: '42px', textAlign: 'center' }}>
             {formatTime(currentTime)}
           </span>
-          <input
-            type="range"
-            min={0}
-            max={duration || 100}
-            step={1}
-            value={Math.min(currentTime, duration || 100)}
-            onChange={handleSeekChange}
-            className="seek-slider"
-            aria-label="شريط التقديم والتأخير"
-          />
-          <span style={{ color: '#cbd5e1', fontSize: '0.75rem', minWidth: '42px', textAlign: 'center' }}>
-            {formatTime(duration)}
+          <div
+            ref={seekWrapRef}
+            style={{ position: 'relative', flex: 1, display: 'flex', alignItems: 'center' }}
+            onMouseMove={(e) => updateHover(e.clientX)}
+            onMouseLeave={() => setHover(null)}
+            onTouchStart={(e) => updateHover(e.touches[0].clientX)}
+            onTouchMove={(e) => updateHover(e.touches[0].clientX)}
+            onTouchEnd={() => setHover(null)}
+          >
+            {hover && (
+              <div
+                style={{
+                  position: 'absolute',
+                  bottom: '18px',
+                  // keep the preview inside the bar
+                  left: `${Math.min(Math.max(hover.x, previewW / 2), Math.max(previewW / 2, hover.width - previewW / 2))}px`,
+                  transform: 'translateX(-50%)',
+                  pointerEvents: 'none',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  gap: '5px',
+                  zIndex: 2,
+                }}
+              >
+                {previewFrame && (
+                  <div
+                    style={{
+                      width: `${storyboard.width}px`,
+                      height: `${storyboard.height}px`,
+                      borderRadius: '8px',
+                      border: '2px solid rgba(255,255,255,0.9)',
+                      boxShadow: '0 8px 24px rgba(0,0,0,0.5)',
+                      backgroundColor: '#000',
+                      backgroundImage: `url("${previewFrame.url}")`,
+                      backgroundPosition: `-${previewFrame.x}px -${previewFrame.y}px`,
+                      backgroundRepeat: 'no-repeat',
+                    }}
+                  />
+                )}
+                <span
+                  style={{
+                    background: 'rgba(9,17,27,0.9)',
+                    color: '#fff',
+                    fontSize: '0.78rem',
+                    fontWeight: 700,
+                    padding: '2px 8px',
+                    borderRadius: '6px',
+                  }}
+                >
+                  {formatTime(hover.time)}
+                </span>
+              </div>
+            )}
+            <input
+              type="range"
+              min={0}
+              max={duration || 100}
+              step={1}
+              value={Math.min(currentTime, duration || 100)}
+              onChange={handleSeekChange}
+              className="seek-slider"
+              aria-label="شريط التقديم والتأخير"
+            />
+          </div>
+          {/* Time left: goes down by one second for every second watched */}
+          <span style={{ color: '#cbd5e1', fontSize: '0.75rem', minWidth: '48px', textAlign: 'center' }} title="الوقت المتبقي">
+            -{formatTime(Math.max(0, (duration || 0) - currentTime))}
           </span>
         </div>
 

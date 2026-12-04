@@ -39,6 +39,7 @@ export function createStudentQueries({ supabase }) {
         ...s,
         is_active: Boolean(s.is_active),
         approval_status: s.approval_status || 'approved',
+        download_status: s.download_status || 'none',
         course_ids: byUser.get(Number(s.id)) || [],
       }));
     },
@@ -127,6 +128,27 @@ export function createStudentQueries({ supabase }) {
 
     async deleteStudent(studentId) {
       assertOk(await supabase.from('users').delete().eq('id', studentId).eq('role', 'student'), 'deleteStudent');
+    },
+
+    // Download permission: 'none' | 'pending' | 'approved' | 'rejected'
+    async setDownloadStatus(studentId, status) {
+      const { data, error } = await supabase.from('users').update({ download_status: status }).eq('id', studentId).eq('role', 'student').select('id');
+      if (error) {
+        const err = new Error(`[Supabase setDownloadStatus] ${error.message}`);
+        err.schemaMissing = /download_status/.test(error.message);
+        throw err;
+      }
+      return data.length > 0;
+    },
+
+    async setLessonDownloadUrl(lessonId, url) {
+      const { data, error } = await supabase.from('lessons').update({ download_url: url || '' }).eq('id', lessonId).select('id');
+      if (error) {
+        const err = new Error(`[Supabase setLessonDownloadUrl] ${error.message}`);
+        err.schemaMissing = /download_url/.test(error.message);
+        throw err;
+      }
+      return data.length > 0;
     },
 
     // ---- Assistant accounts (role 'editor'): only add content ----

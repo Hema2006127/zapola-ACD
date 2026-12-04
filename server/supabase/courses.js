@@ -1,3 +1,4 @@
+import { lessonDownloadable } from '../utils.js';
 import { assertOk, fetchAllRows, toIdList } from './client.js';
 
 function lessonPreview(l) {
@@ -148,9 +149,11 @@ export function createCourseQueries({ supabase, storage }) {
         ...lessonPreview(l),
         course_id: l.course_id,
         completed: completedSet.has(Number(l.id)),
+        downloadable: lessonDownloadable(l),
         // Protected fields ONLY returned if enrolled or admin
         ...(hasAccess
           ? {
+              download_url: isAdmin ? l.download_url || '' : undefined,
               youtube_id: l.type === 'video' ? l.youtube_id : undefined,
               drive_url: l.type === 'drive' ? l.drive_url : undefined,
               pdf_original_name: l.type === 'pdf' ? l.pdf_original_name : undefined,

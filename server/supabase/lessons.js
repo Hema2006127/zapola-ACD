@@ -60,6 +60,8 @@ export function createLessonQueries({ supabase, storage }) {
             pdf_size: data.pdf_size || 0,
             sort_order: Number(maxRow?.sort_order || 0) + 1,
             ...(data.section_id ? { section_id: data.section_id } : {}),
+            // only sent when set, so adding lessons keeps working before schema.sql is re-run
+            ...(data.download_url ? { download_url: data.download_url } : {}),
           })
           .select()
           .single(),

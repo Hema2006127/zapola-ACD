@@ -19,6 +19,7 @@ import {
   ChevronDown,
 } from 'lucide-react';
 import ProtectedVideoPlayer from './ProtectedVideoPlayer';
+import LessonDownloadButton from './LessonDownloadButton';
 const ProtectedPdfViewer = lazy(() => import('./ProtectedPdfViewer'));
 import DriveViewer, { DRIVE_KIND_LABEL, driveKind } from './DriveViewer';
 import { apiRequest } from '../lib/api';
@@ -441,14 +442,17 @@ export default function CoursePlayerView({ courseId, user, onBack, onOpenLogin, 
                     <h2 style={{ margin: 0, fontSize: '1.15rem', color: 'var(--navy-deep)' }}>{activeLesson.title}</h2>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => toggleCompletion(activeLesson)}
-                    className={`btn btn-sm ${activeLesson.completed ? 'btn-emerald' : 'btn-outline'}`}
-                  >
-                    {activeLesson.completed ? <CheckCircle2 size={16} /> : <Circle size={16} />}
-                    <span>{activeLesson.completed ? 'مكتمل' : 'تحديد كمكتمل'}</span>
-                  </button>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-start', gap: '8px' }}>
+                    <LessonDownloadButton key={activeLesson.id} lesson={activeLesson} user={user} />
+                    <button
+                      type="button"
+                      onClick={() => toggleCompletion(activeLesson)}
+                      className={`btn btn-sm ${activeLesson.completed ? 'btn-emerald' : 'btn-outline'}`}
+                    >
+                      {activeLesson.completed ? <CheckCircle2 size={16} /> : <Circle size={16} />}
+                      <span>{activeLesson.completed ? 'مكتمل' : 'تحديد كمكتمل'}</span>
+                    </button>
+                  </div>
                 </div>
 
                 {activeLesson.description && (
