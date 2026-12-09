@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Video, HardDrive, FileText, Upload, FolderPlus, Folder, Eye, PlusCircle } from 'lucide-react';
 import { apiRequest } from '../lib/api';
+import { folderPaths } from '../lib/folders';
 import { uploadPdfLesson, pdfTitleFromName, sortFilesNaturally } from '../lib/uploadPdf';
 
 const TYPE_ICON = { video: <Video size={15} />, pdf: <FileText size={15} />, drive: <HardDrive size={15} /> };
@@ -63,9 +64,14 @@ export default function EditorDashboard({ courses, onCoursesChanged, onPreviewCo
 
   const newFolder = () =>
     run(async () => {
-      const title = window.prompt('اسم الفولدر الجديد (مثلاً: Chapter 3 أو Week 5)');
+      // with a folder selected, the new folder goes inside it
+      const parent = folderPaths(course?.sections).find((f) => String(f.id) === String(sectionId));
+      const title = window.prompt(parent ? `اسم الفولدر الجديد جوه "${parent.path}"` : 'اسم الفولدر الجديد (مثلاً: Chapter 3 أو Week 5)');
       if (!title?.trim()) return;
-      const data = await apiRequest(`/api/admin/courses/${courseId}/sections`, { method: 'POST', body: JSON.stringify({ title: title.trim() }) });
+      const data = await apiRequest(`/api/admin/courses/${courseId}/sections`, {
+        method: 'POST',
+        body: JSON.stringify({ title: title.trim(), parent_id: parent ? parent.id : null }),
+      });
       await loadCourse();
       setSectionId(String(data.section.id));
       showToast(`اتعمل فولدر "${data.section.title}"`);
@@ -115,11 +121,11 @@ export default function EditorDashboard({ courses, onCoursesChanged, onPreviewCo
 
   const groups = useMemo(() => {
     if (!course) return [];
-    const sections = course.sections || [];
+    const sections = folderPaths(course.sections);
     const loose = course.lessons.filter((l) => !l.section_id);
     return [
       ...(loose.length ? [{ key: 'none', title: 'بدون فولدر', lessons: loose }] : []),
-      ...sections.map((s) => ({ key: s.id, title: s.title, lessons: course.lessons.filter((l) => Number(l.section_id) === Number(s.id)) })),
+      ...sections.map((s) => ({ key: s.id, title: s.path, lessons: course.lessons.filter((l) => Number(l.section_id) === Number(s.id)) })),
     ];
   }, [course]);
 
@@ -170,13 +176,13 @@ export default function EditorDashboard({ courses, onCoursesChanged, onPreviewCo
                 <div style={{ display: 'flex', gap: '6px' }}>
                   <select className="input" value={sectionId} onChange={(e) => setSectionId(e.target.value)} disabled={!course}>
                     <option value="">بدون فولدر</option>
-                    {(course?.sections || []).map((s) => (
+                    {folderPaths(course?.sections).map((s) => (
                       <option key={s.id} value={s.id}>
-                        📁 {s.title}
+                        📁 {s.path}
                       </option>
                     ))}
                   </select>
-                  <button type="button" className="btn btn-outline btn-sm" onClick={newFolder} disabled={busy || !course} title="فولدر جديد">
+                  <button type="button" className="btn btn-outline btn-sm" onClick={newFolder} disabled={busy || !course} title="فولدر جديد (لو مختار فولدر، هيتعمل جواه)">
                     <FolderPlus size={16} />
                     <span>فولدر جديد</span>
                   </button>

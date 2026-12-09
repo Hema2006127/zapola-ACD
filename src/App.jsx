@@ -591,7 +591,7 @@ export default function App() {
                                 }}
                               >
                                 {course.has_access ? <Unlock size={12} /> : <Lock size={12} />}
-                                <span>{course.has_access ? 'مُفعل لك' : 'محمي'}</span>
+                                <span>{course.access_scope === 'partial' ? 'مُفعل جزء منه' : course.has_access ? 'مُفعل لك' : 'محمي'}</span>
                               </span>
                             </div>
                             <div style={{ position: 'absolute', bottom: '10px', right: '14px', left: '14px', color: '#fff' }}>
@@ -643,7 +643,7 @@ export default function App() {
                                 }}
                               >
                                 {course.has_access ? <Unlock size={12} /> : <Lock size={12} />}
-                                <span>{course.has_access ? 'مُفعل لك' : 'محمي'}</span>
+                                <span>{course.access_scope === 'partial' ? 'مُفعل جزء منه' : course.has_access ? 'مُفعل لك' : 'محمي'}</span>
                               </span>
                             </div>
 

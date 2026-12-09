@@ -230,6 +230,18 @@ export function initDatabase() {
   migrateUsersForEditorRole();
   migrateLessonsTableForDrive();
   addColumnIfMissing('lessons', 'section_id', 'INTEGER REFERENCES course_sections(id) ON DELETE SET NULL');
+  // Folder inside a folder
+  addColumnIfMissing('course_sections', 'parent_id', 'INTEGER REFERENCES course_sections(id) ON DELETE CASCADE');
+  // Specific folders opened for a student (instead of the whole course)
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS section_access (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      section_id INTEGER NOT NULL REFERENCES course_sections(id) ON DELETE CASCADE,
+      assigned_at TEXT NOT NULL DEFAULT (datetime('now')),
+      UNIQUE(user_id, section_id)
+    );
+  `);
   // Downloads: per-student permission ('none' | 'pending' | 'approved' | 'rejected') + optional link per lesson
   addColumnIfMissing('users', 'download_status', "TEXT NOT NULL DEFAULT 'none'");
   addColumnIfMissing('lessons', 'download_url', "TEXT NOT NULL DEFAULT ''");

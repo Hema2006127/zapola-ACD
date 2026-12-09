@@ -2,6 +2,7 @@
 // see who logged in (when, where from, which device) and get alerted about suspicious activity.
 // Telegram calls POST /api/telegram/webhook for every message or button press.
 import { extractYouTubeId, parseGoogleDriveUrl } from '../utils.js';
+import { folderPaths } from '../folderAccess.js';
 import {
   ADMIN_CHATS_KEY,
   LINK_CODE_KEY,
@@ -283,11 +284,11 @@ async function courseChooser(store, title = '➕ <b>إضافة محتوى</b>\n�
 async function folderChooser(store, courseId) {
   const course = await store.getCourseDetail(Number(courseId), ADMIN);
   if (!course) return { text: 'الكورس ده مش موجود.' };
-  const sections = course.sections || [];
+  const sections = folderPaths(course.sections);
   return {
     text: `📚 <b>${escapeHtml(course.title)}</b>\nتحطه في أنهي فولدر؟`,
     reply_markup: kb([
-      ...sections.map((s) => [btn(`📁 ${short(s.title, 45)}`, `ts:${course.id}:${s.id}`)]),
+      ...sections.map((s) => [btn(`📁 ${short(s.path, 45)}`, `ts:${course.id}:${s.id}`)]),
       [btn('📄 بدون فولدر', `ts:${course.id}:0`), btn('➕ فولدر جديد', `tn:${course.id}`)],
       [btn('🔙 الكورسات', 'm:add')],
     ]),
@@ -374,9 +375,9 @@ async function addItems(store, chatId, target, items) {
 async function setTarget(store, chatId, courseId, sectionId) {
   const course = await store.getCourseDetail(Number(courseId), ADMIN);
   if (!course) return sendMessage(chatId, 'الكورس ده مش موجود.');
-  const section = sectionId ? (course.sections || []).find((s) => Number(s.id) === Number(sectionId)) : null;
+  const section = sectionId ? folderPaths(course.sections).find((s) => Number(s.id) === Number(sectionId)) : null;
   if (sectionId && !section) return sendMessage(chatId, 'الفولدر ده مش موجود.');
-  const label = section ? `${course.title} › ${section.title}` : `${course.title} (بدون فولدر)`;
+  const label = section ? `${course.title} › ${section.path}` : `${course.title} (بدون فولدر)`;
   const state = await getState(store, chatId);
   const pending = state.pending || [];
   const target = { cid: course.id, sid: section ? section.id : 0, label };

@@ -23,22 +23,10 @@ import LessonDownloadButton from './LessonDownloadButton';
 const ProtectedPdfViewer = lazy(() => import('./ProtectedPdfViewer'));
 import DriveViewer, { DEFAULT_DRIVE_LABELS, driveContentLabel } from './DriveViewer';
 import { apiRequest } from '../lib/api';
+import { buildFolderTree, flattenTree } from '../lib/folders';
 
-// Lessons grouped by folder: lessons without a folder first, then each folder in order.
-// Empty folders are hidden from students.
-function groupLessons(course) {
-  const all = course?.lessons || [];
-  const sections = course?.sections || [];
-  const known = new Set(sections.map((s) => Number(s.id)));
-  const groups = [];
-  const loose = all.filter((l) => !l.section_id || !known.has(Number(l.section_id)));
-  if (loose.length) groups.push({ key: 'none', title: null, lessons: loose });
-  for (const sec of sections) {
-    const items = all.filter((l) => Number(l.section_id) === Number(sec.id));
-    if (items.length) groups.push({ key: String(sec.id), title: sec.title, lessons: items });
-  }
-  return groups;
-}
+// Lessons in display order, skipping ones this student can't open (folder not activated for them)
+const openLessonsOf = (course) => flattenTree(buildFolderTree(course)).filter((l) => !l.locked);
 
 export default function CoursePlayerView({ courseId, user, onBack, onOpenLogin, onOpenSignup }) {
   const [course, setCourse] = useState(null);
@@ -57,12 +45,9 @@ export default function CoursePlayerView({ courseId, user, onBack, onOpenLogin, 
     try {
       const data = await apiRequest(`/api/courses/${courseId}`);
       setCourse(data.course);
-      const firstGroup = groupLessons(data.course)[0];
-      if (firstGroup) {
-        setActiveLessonId((prev) => {
-          const exists = data.course.lessons.some((l) => l.id === prev);
-          return exists ? prev : firstGroup.lessons[0].id;
-        });
+      const open = openLessonsOf(data.course);
+      if (open.length) {
+        setActiveLessonId((prev) => (open.some((l) => l.id === prev) ? prev : open[0].id));
       }
     } catch (err) {
       setError(err.message);
@@ -126,10 +111,11 @@ export default function CoursePlayerView({ courseId, user, onBack, onOpenLogin, 
     );
   }
 
-  const groups = groupLessons(course);
-  const hasFolders = groups.some((g) => g.title);
-  // Flat list in display order — used for "previous / next lesson"
-  const lessons = groups.flatMap((g) => g.lessons);
+  const tree = buildFolderTree(course);
+  const allLessons = flattenTree(tree);
+  const partial = course.access_scope === 'partial';
+  // Lessons this student can open, in display order — used for "previous / next lesson" and progress
+  const lessons = allLessons.filter((l) => !l.locked);
   const activeIndex = lessons.findIndex((l) => l.id === activeLessonId);
   const activeLesson = activeIndex >= 0 ? lessons[activeIndex] : lessons[0] || null;
   const completedCount = lessons.filter((l) => l.completed).length;
@@ -137,12 +123,14 @@ export default function CoursePlayerView({ courseId, user, onBack, onOpenLogin, 
 
   const renderLesson = (lesson, number) => {
               const isSelected = activeLesson?.id === lesson.id && course.has_access;
+              const isLocked = !course.has_access || lesson.locked;
               return (
                 <button
                   key={lesson.id}
                   type="button"
+                  title={lesson.locked ? 'الفولدر ده مش مفعّل لك' : undefined}
                   onClick={() => {
-                    if (course.has_access) setActiveLessonId(lesson.id);
+                    if (!isLocked) setActiveLessonId(lesson.id);
                     else if (!user) onOpenLogin();
                   }}
                   style={{
@@ -152,7 +140,8 @@ export default function CoursePlayerView({ courseId, user, onBack, onOpenLogin, 
                     borderRadius: '12px',
                     border: isSelected ? '1.5px solid var(--gold-accent)' : '1px solid var(--border-warm)',
                     background: isSelected ? 'var(--gold-tint)' : 'var(--surface)',
-                    cursor: 'pointer',
+                    cursor: lesson.locked ? 'not-allowed' : 'pointer',
+                    opacity: lesson.locked ? 0.6 : 1,
                     display: 'flex',
                     alignItems: 'flex-start',
                     gap: '10px',
@@ -168,15 +157,15 @@ export default function CoursePlayerView({ courseId, user, onBack, onOpenLogin, 
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
-                      background: !course.has_access
+                      background: isLocked
                         ? '#f1f5f9'
                         : lesson.type === 'video'
                         ? 'rgba(18, 35, 56, 0.08)'
                         : 'rgba(196, 150, 58, 0.15)',
-                      color: !course.has_access ? '#64748b' : lesson.type === 'video' ? 'var(--navy-deep)' : '#9a6e17',
+                      color: isLocked ? '#64748b' : lesson.type === 'video' ? 'var(--navy-deep)' : '#9a6e17',
                     }}
                   >
-                    {!course.has_access ? (
+                    {isLocked ? (
                       <Lock size={15} />
                     ) : lesson.type === 'video' ? (
                       <PlayCircle size={17} />
@@ -210,6 +199,64 @@ export default function CoursePlayerView({ courseId, user, onBack, onOpenLogin, 
                   </div>
                 </button>
               );
+  };
+
+  const containsActive = (node) => node.lessons.some((l) => l.id === activeLesson?.id) || node.children.some(containsActive);
+  const anyFolderActive = tree.folders.some(containsActive);
+
+  // A folder (and the folders inside it) — folders with nothing inside are hidden from students
+  const renderFolder = (node, depth) => {
+    if (!node.total) return null;
+    const isOpen = openFolders[node.key] ?? (containsActive(node) || !anyFolderActive);
+    const nodeLessons = flattenTree({ lessons: [], folders: [node] });
+    const done = nodeLessons.filter((l) => l.completed && !l.locked).length;
+    const allLocked = course.has_access && nodeLessons.every((l) => l.locked);
+    return (
+      <div
+        key={node.key}
+        style={{
+          border: '1px solid var(--border-warm)',
+          borderRadius: '14px',
+          overflow: 'hidden',
+          background: depth ? 'var(--surface)' : 'var(--surface-warm)',
+        }}
+      >
+        <button
+          type="button"
+          onClick={() => setOpenFolders((prev) => ({ ...prev, [node.key]: !isOpen }))}
+          style={{
+            width: '100%',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '10px',
+            padding: depth ? '0.6rem 0.75rem' : '0.75rem 0.85rem',
+            background: isOpen ? 'rgba(196, 150, 58, 0.12)' : 'transparent',
+            border: 'none',
+            cursor: 'pointer',
+            textAlign: 'right',
+            opacity: allLocked ? 0.65 : 1,
+          }}
+        >
+          <span style={{ color: '#9a6e17', display: 'flex' }}>
+            {allLocked ? <Lock size={17} /> : isOpen ? <FolderOpen size={depth ? 17 : 19} /> : <Folder size={depth ? 17 : 19} />}
+          </span>
+          <span style={{ flex: 1, minWidth: 0 }}>
+            <span style={{ display: 'block', fontWeight: 800, fontSize: depth ? '0.86rem' : '0.92rem', color: 'var(--navy-deep)' }}>{node.title}</span>
+            <span style={{ display: 'block', fontSize: '0.74rem', color: 'var(--muted)', marginTop: '1px' }}>
+              {node.total} {node.total > 10 || node.total < 3 ? 'درس' : 'دروس'}
+              {allLocked ? ' • مش مفعّل لك' : course.has_access && done > 0 ? ` • خلصت ${done}` : ''}
+            </span>
+          </span>
+          <ChevronDown size={17} color="var(--muted)" style={{ transform: isOpen ? 'rotate(180deg)' : 'none', transition: 'transform 0.2s ease' }} />
+        </button>
+        {isOpen && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem', padding: '0.55rem' }}>
+            {node.lessons.map((lesson, idx) => renderLesson(lesson, idx + 1))}
+            {node.children.map((child) => renderFolder(child, depth + 1))}
+          </div>
+        )}
+      </div>
+    );
   };
 
   const toggleCompletion = async (lesson) => {
@@ -261,7 +308,38 @@ export default function CoursePlayerView({ courseId, user, onBack, onOpenLogin, 
           </div>
         </div>
 
-        {course.has_access ? (
+        {partial ? (
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+            <span
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
+                background: 'var(--tint-green)',
+                border: '1px solid var(--tint-green-border)',
+                color: 'var(--green-text)',
+                padding: '0.45rem 0.9rem',
+                borderRadius: '999px',
+                fontSize: '0.82rem',
+                fontWeight: 700,
+              }}
+            >
+              <ShieldCheck size={16} />
+              <span>مفعّل لك جزء من الكورس</span>
+            </span>
+            {accessStatus === 'pending' ? (
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', color: 'var(--amber-text)', fontSize: '0.82rem', fontWeight: 700 }}>
+                <Clock size={15} />
+                <span>طلب الكورس كامل قيد المراجعة</span>
+              </span>
+            ) : (
+              <button type="button" onClick={requestAccess} disabled={requesting} className="btn btn-outline btn-sm">
+                <Send size={15} />
+                <span>{requesting ? 'جاري الإرسال...' : 'اطلب الكورس كامل'}</span>
+              </button>
+            )}
+          </div>
+        ) : course.has_access ? (
           <div
             style={{
               display: 'inline-flex',
@@ -510,7 +588,9 @@ export default function CoursePlayerView({ courseId, user, onBack, onOpenLogin, 
               <h3 className="font-classic" style={{ margin: 0, fontSize: '1.25rem', color: 'var(--navy-deep)' }}>
                 محتوى الكورس
               </h3>
-              <span style={{ fontSize: '0.8rem', color: 'var(--muted)', fontWeight: 700 }}>{lessons.length} دروس</span>
+              <span style={{ fontSize: '0.8rem', color: 'var(--muted)', fontWeight: 700 }}>
+                {partial ? `${lessons.length} من ${allLessons.length} مفعّلين لك` : `${allLessons.length} دروس`}
+              </span>
             </div>
 
             {course.has_access && lessons.length > 0 && (
@@ -534,46 +614,8 @@ export default function CoursePlayerView({ courseId, user, onBack, onOpenLogin, 
           </div>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
-            {groups.map((group) => {
-              if (!group.title) return group.lessons.map((lesson, idx) => renderLesson(lesson, idx + 1));
-              const activeInside = group.lessons.some((l) => l.id === activeLesson?.id);
-              const isOpen = openFolders[group.key] ?? (activeInside || !hasFoldersOpenDefault(groups, activeLesson));
-              const done = group.lessons.filter((l) => l.completed).length;
-              return (
-                <div key={group.key} style={{ border: '1px solid var(--border-warm)', borderRadius: '14px', overflow: 'hidden', background: 'var(--surface-warm)' }}>
-                  <button
-                    type="button"
-                    onClick={() => setOpenFolders((prev) => ({ ...prev, [group.key]: !isOpen }))}
-                    style={{
-                      width: '100%',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '10px',
-                      padding: '0.75rem 0.85rem',
-                      background: isOpen ? 'rgba(196, 150, 58, 0.12)' : 'transparent',
-                      border: 'none',
-                      cursor: 'pointer',
-                      textAlign: 'right',
-                    }}
-                  >
-                    <span style={{ color: '#9a6e17', display: 'flex' }}>{isOpen ? <FolderOpen size={19} /> : <Folder size={19} />}</span>
-                    <span style={{ flex: 1, minWidth: 0 }}>
-                      <span style={{ display: 'block', fontWeight: 800, fontSize: '0.92rem', color: 'var(--navy-deep)' }}>{group.title}</span>
-                      <span style={{ display: 'block', fontSize: '0.74rem', color: 'var(--muted)', marginTop: '1px' }}>
-                        {group.lessons.length} {group.lessons.length > 10 || group.lessons.length < 3 ? 'درس' : 'دروس'}
-                        {course.has_access && done > 0 ? ` • خلصت ${done}` : ''}
-                      </span>
-                    </span>
-                    <ChevronDown size={17} color="var(--muted)" style={{ transform: isOpen ? 'rotate(180deg)' : 'none', transition: 'transform 0.2s ease' }} />
-                  </button>
-                  {isOpen && (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem', padding: '0.55rem' }}>
-                      {group.lessons.map((lesson, idx) => renderLesson(lesson, idx + 1))}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
+            {tree.lessons.map((lesson, idx) => renderLesson(lesson, idx + 1))}
+            {tree.folders.map((node) => renderFolder(node, 0))}
           </div>
 
           {course.description && (
@@ -601,9 +643,4 @@ export default function CoursePlayerView({ courseId, user, onBack, onOpenLogin, 
       `}</style>
     </motion.div>
   );
-}
-
-// With no lesson selected inside any folder (e.g. locked course), open every folder so the outline is visible.
-function hasFoldersOpenDefault(groups, activeLesson) {
-  return groups.some((g) => g.title && g.lessons.some((l) => l.id === activeLesson?.id));
 }

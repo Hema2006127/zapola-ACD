@@ -29,6 +29,14 @@ export function createStudentQueries({ supabase }) {
         'listStudents.users'
       ).map(withoutSecrets);
       const enrs = await fetchAllRows(() => supabase.from('enrollments').select('user_id, course_id').order('user_id').order('course_id'), 'listStudents.enrollments');
+      // Folders opened per student (empty if schema.sql hasn't been re-run yet)
+      const { data: grants } = await supabase.from('section_access').select('user_id, section_id');
+      const foldersByUser = new Map();
+      for (const g of grants || []) {
+        const uid = Number(g.user_id);
+        if (!foldersByUser.has(uid)) foldersByUser.set(uid, []);
+        foldersByUser.get(uid).push(Number(g.section_id));
+      }
       const byUser = new Map();
       for (const e of enrs) {
         const uid = Number(e.user_id);
@@ -41,6 +49,7 @@ export function createStudentQueries({ supabase }) {
         approval_status: s.approval_status || 'approved',
         download_status: s.download_status || 'none',
         course_ids: byUser.get(Number(s.id)) || [],
+        section_ids: foldersByUser.get(Number(s.id)) || [],
       }));
     },
 

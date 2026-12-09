@@ -1,5 +1,6 @@
 import { lessonDownloadable } from '../utils.js';
 import { assertOk, fetchAllRows, toIdList } from './client.js';
+import { lessonInOpenFolder, openFolderIds } from '../folderAccess.js';
 
 function lessonPreview(l) {
   return {
@@ -25,6 +26,17 @@ function courseRow(data) {
     price_label: data.price_label,
     is_published: Boolean(data.is_published),
   };
+}
+
+// Folders opened for a student instead of the whole course: [{ section_id, course_id }].
+// Empty if schema.sql hasn't been re-run yet (section_access table missing).
+export async function folderGrants(supabase, userId) {
+  const { data, error } = await supabase.from('section_access').select('section_id').eq('user_id', userId);
+  if (error || !data?.length) return [];
+  const ids = data.map((r) => Number(r.section_id));
+  const { data: secs, error: secErr } = await supabase.from('course_sections').select('id, course_id').in('id', ids);
+  if (secErr) return [];
+  return (secs || []).map((s) => ({ section_id: Number(s.id), course_id: Number(s.course_id) }));
 }
 
 async function isEnrolled(supabase, userId, courseId) {
@@ -76,7 +88,7 @@ export function createCourseQueries({ supabase, storage }) {
       // Folders (empty list if schema.sql hasn't been re-run yet)
       supabase
         .from('course_sections')
-        .select('id, title, sort_order')
+        .select('*')
         .eq('course_id', courseId)
         .order('sort_order', { ascending: true })
         .order('id', { ascending: true }),
@@ -85,7 +97,7 @@ export function createCourseQueries({ supabase, storage }) {
     return {
       course: courseRes.data || null,
       lessons: assertOk(lessonsRes, 'getCourseDetail.lessons'),
-      sections: sectionsRes.error ? [] : sectionsRes.data || [],
+      sections: sectionsRes.error ? [] : (sectionsRes.data || []).map((s) => ({ id: s.id, title: s.title, sort_order: s.sort_order, parent_id: s.parent_id ?? null })),
     };
   }
 
@@ -96,13 +108,14 @@ export function createCourseQueries({ supabase, storage }) {
 
     async listCoursesWithSummary(user) {
       const isAdmin = user?.role === 'admin' || user?.role === 'editor';
-      const [{ courses, lessons }, enrs] = await Promise.all([
+      const isStudent = user?.role === 'student';
+      const [{ courses, lessons }, enrs, grants] = await Promise.all([
         cached('catalog', !isAdmin, () => loadCatalog(isAdmin)),
-        user?.role === 'student'
-          ? supabase.from('enrollments').select('course_id').eq('user_id', user.id).then((r) => assertOk(r, 'listCoursesWithSummary.enr'))
-          : [],
+        isStudent ? supabase.from('enrollments').select('course_id').eq('user_id', user.id).then((r) => assertOk(r, 'listCoursesWithSummary.enr')) : [],
+        isStudent ? folderGrants(supabase, user.id) : [],
       ]);
       const enrolledIds = new Set(enrs.map((r) => Number(r.course_id)));
+      const partialIds = new Set(grants.map((g) => g.course_id));
 
       const lessonsByCourse = new Map();
       for (const l of lessons) {
@@ -113,13 +126,16 @@ export function createCourseQueries({ supabase, storage }) {
 
       return courses.map((c) => {
         const cLessons = lessonsByCourse.get(Number(c.id)) || [];
+        const full = isAdmin || enrolledIds.has(Number(c.id));
+        const hasAccess = full || partialIds.has(Number(c.id));
         return {
           ...c,
           is_published: Boolean(c.is_published),
           video_count: cLessons.filter((l) => l.type === 'video').length,
           pdf_count: cLessons.filter((l) => l.type === 'pdf').length,
           drive_count: cLessons.filter((l) => l.type === 'drive').length,
-          has_access: isAdmin || enrolledIds.has(Number(c.id)),
+          has_access: hasAccess,
+          access_scope: full ? 'full' : hasAccess ? 'partial' : 'none',
           lessons_preview: cLessons.map(lessonPreview),
         };
       });
@@ -127,9 +143,11 @@ export function createCourseQueries({ supabase, storage }) {
 
     async getCourseDetail(courseId, user) {
       const isAdmin = user?.role === 'admin' || user?.role === 'editor';
-      const [{ course, lessons: lessonsRaw, sections }, enrolled, prog] = await Promise.all([
+      const isStudent = user?.role === 'student';
+      const [{ course, lessons: lessonsRaw, sections }, enrolled, grants, prog] = await Promise.all([
         cached(`course:${courseId}`, !isAdmin, () => loadCourse(courseId)),
-        user?.role === 'student' ? isEnrolled(supabase, user.id, courseId) : false,
+        isStudent ? isEnrolled(supabase, user.id, courseId) : false,
+        isStudent ? folderGrants(supabase, user.id) : [],
         user
           ? supabase
               .from('lesson_progress')
@@ -142,16 +160,23 @@ export function createCourseQueries({ supabase, storage }) {
       if (!course) return null;
       if (!course.is_published && !isAdmin) return null;
 
-      const hasAccess = isAdmin || enrolled;
+      const fullAccess = isAdmin || enrolled;
+      // Not the whole course? Maybe some folders were opened for this student.
+      const granted = fullAccess ? [] : grants.filter((g) => g.course_id === Number(courseId)).map((g) => g.section_id);
+      const openFolders = granted.length ? openFolderIds(sections, granted) : new Set();
+      const hasAccess = fullAccess || openFolders.size > 0;
       const completedSet = new Set(prog.map((r) => Number(r.lesson_id)));
 
-      const lessons = lessonsRaw.map((l) => ({
+      const lessons = lessonsRaw.map((l) => {
+        const canOpen = fullAccess || lessonInOpenFolder(l, openFolders);
+        return {
         ...lessonPreview(l),
         course_id: l.course_id,
         completed: completedSet.has(Number(l.id)),
         downloadable: lessonDownloadable(l),
-        // Protected fields ONLY returned if enrolled or admin
-        ...(hasAccess
+        locked: hasAccess && !canOpen ? true : undefined,
+        // Protected fields ONLY returned if enrolled (or the lesson's folder is opened) or admin
+        ...(canOpen
           ? {
               download_url: isAdmin ? l.download_url || '' : undefined,
               youtube_id: l.type === 'video' ? l.youtube_id : undefined,
@@ -160,9 +185,17 @@ export function createCourseQueries({ supabase, storage }) {
               pdf_size: l.type === 'pdf' ? l.pdf_size : undefined,
             }
           : {}),
-      }));
+        };
+      });
 
-      return { ...course, is_published: Boolean(course.is_published), has_access: hasAccess, sections, lessons };
+      return {
+        ...course,
+        is_published: Boolean(course.is_published),
+        has_access: hasAccess,
+        access_scope: fullAccess ? 'full' : hasAccess ? 'partial' : 'none',
+        sections,
+        lessons,
+      };
     },
 
     async createCourse(data) {

@@ -1,4 +1,6 @@
 import { assertOk } from './client.js';
+import { folderGrants } from './courses.js';
+import { lessonInOpenFolder, openFolderIds } from '../folderAccess.js';
 
 export function createLessonQueries({ supabase, storage }) {
   return {
@@ -18,7 +20,13 @@ export function createLessonQueries({ supabase, storage }) {
         .eq('user_id', user.id)
         .eq('course_id', lesson.course_id)
         .maybeSingle();
-      return { lesson, hasAccess: Boolean(enr) };
+      if (enr) return { lesson, hasAccess: true };
+      // Folder opened for this student?
+      if (lesson.section_id == null) return { lesson, hasAccess: false };
+      const granted = (await folderGrants(supabase, user.id)).filter((g) => g.course_id === Number(lesson.course_id)).map((g) => g.section_id);
+      if (!granted.length) return { lesson, hasAccess: false };
+      const { data: sections } = await supabase.from('course_sections').select('*').eq('course_id', lesson.course_id);
+      return { lesson, hasAccess: lessonInOpenFolder(lesson, openFolderIds(sections || [], granted)) };
     },
 
     async toggleLessonProgress(userId, lessonId, completed) {
@@ -76,7 +84,7 @@ export function createLessonQueries({ supabase, storage }) {
       return data || null;
     },
 
-    async createSection(courseId, title) {
+    async createSection(courseId, title, parentId = null) {
       const { data: maxRow } = await supabase
         .from('course_sections')
         .select('sort_order')
@@ -86,12 +94,12 @@ export function createLessonQueries({ supabase, storage }) {
         .maybeSingle();
       const { data, error } = await supabase
         .from('course_sections')
-        .insert({ course_id: courseId, title, sort_order: Number(maxRow?.sort_order || 0) + 1 })
+        .insert({ course_id: courseId, title, sort_order: Number(maxRow?.sort_order || 0) + 1, ...(parentId ? { parent_id: parentId } : {}) })
         .select()
         .single();
       if (error) {
         const err = new Error(`[Supabase createSection] ${error.message}`);
-        err.schemaMissing = /course_sections|section_id/.test(error.message);
+        err.schemaMissing = /course_sections|section_id|parent_id/.test(error.message);
         throw err;
       }
       return data;
@@ -101,10 +109,41 @@ export function createLessonQueries({ supabase, storage }) {
       assertOk(await supabase.from('course_sections').update({ title }).eq('id', sectionId), 'renameSection');
     },
 
-    // The folder's lessons are kept — they move to "بدون فولدر"
+    // The folder's lessons and sub-folders are kept — they move one level up
     async deleteSection(sectionId) {
-      assertOk(await supabase.from('lessons').update({ section_id: null }).eq('section_id', sectionId), 'deleteSection.lessons');
+      const { data: sec } = await supabase.from('course_sections').select('*').eq('id', sectionId).maybeSingle();
+      const parent = sec?.parent_id ?? null;
+      assertOk(await supabase.from('lessons').update({ section_id: parent }).eq('section_id', sectionId), 'deleteSection.lessons');
+      if (sec && 'parent_id' in sec) {
+        assertOk(await supabase.from('course_sections').update({ parent_id: parent }).eq('parent_id', sectionId), 'deleteSection.children');
+      }
       assertOk(await supabase.from('course_sections').delete().eq('id', sectionId), 'deleteSection');
+    },
+
+    // Every folder of every course (admin: choosing folders for a student)
+    async listAllSections() {
+      const { data, error } = await supabase.from('course_sections').select('*').order('course_id').order('sort_order').order('id');
+      if (error) return [];
+      return (data || []).map((s) => ({ id: s.id, course_id: s.course_id, title: s.title, sort_order: s.sort_order, parent_id: s.parent_id ?? null }));
+    },
+
+    // Replace the folders opened for a student
+    async setStudentSections(studentId, sectionIds) {
+      const ids = [...new Set(sectionIds.map(Number).filter((n) => Number.isInteger(n) && n > 0))];
+      if (ids.length) {
+        const { error } = await supabase
+          .from('section_access')
+          .upsert(ids.map((sid) => ({ user_id: studentId, section_id: sid })), { onConflict: 'user_id,section_id', ignoreDuplicates: true });
+        if (error) {
+          const err = new Error(`[Supabase setStudentSections] ${error.message}`);
+          err.schemaMissing = /section_access/.test(error.message);
+          throw err;
+        }
+      }
+      let removal = supabase.from('section_access').delete().eq('user_id', studentId);
+      if (ids.length) removal = removal.not('section_id', 'in', `(${ids.join(',')})`);
+      const { error } = await removal;
+      if (error && !/section_access/.test(error.message)) throw new Error(`[Supabase setStudentSections.remove] ${error.message}`);
     },
 
     async setSectionOrders(items) {

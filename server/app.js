@@ -400,7 +400,7 @@ export function createApp(store) {
       const courseId = Number(req.params.id);
       const course = courseId ? await store.getCourseDetail(courseId, req.user) : null;
       if (!course) return res.status(404).json({ error: 'الكورس غير موجود' });
-      if (course.has_access) return res.json({ ok: true, status: 'approved' });
+      if (course.access_scope === 'full') return res.json({ ok: true, status: 'approved' });
       try {
         const alreadyPending = (await store.listMyAccessRequests(req.user.id).catch(() => [])).some(
           (r) => Number(r.course_id) === courseId && r.status === 'pending'
@@ -911,8 +911,11 @@ export function createApp(store) {
       const title = sanitizeText(req.body?.title, 120);
       if (!title) return res.status(400).json({ error: 'اسم الفولدر مطلوب' });
       if (!(await store.getCourseDetail(courseId, req.user))) return res.status(404).json({ error: 'الكورس غير موجود' });
+      // parent_id: create it inside another folder of the same course
+      const parentId = await resolveSectionId(courseId, req.body?.parent_id);
+      if (parentId === false) return res.status(400).json({ error: 'الفولدر الأب غير موجود في هذا الكورس' });
       try {
-        res.status(201).json({ section: await store.createSection(courseId, title) });
+        res.status(201).json({ section: await store.createSection(courseId, title, parentId) });
       } catch (err) {
         if (err.schemaMissing) {
           return res.status(503).json({ error: 'الفولدرات غير مفعّلة بعد — شغّل ملف supabase/schema.sql في Supabase SQL Editor' });
@@ -952,7 +955,9 @@ export function createApp(store) {
       const section = await store.getSection(Number(req.params.id));
       if (!section) return res.status(404).json({ error: 'الفولدر غير موجود' });
       const course = await store.getCourseDetail(Number(section.course_id), req.user);
-      const ordered = moveInList(course.sections || [], section.id, req.body?.direction);
+      const parentOf = (s) => (s.parent_id == null ? null : Number(s.parent_id));
+      const siblings = (course.sections || []).filter((s) => parentOf(s) === parentOf(section));
+      const ordered = moveInList(siblings, section.id, req.body?.direction);
       if (ordered) await store.setSectionOrders(ordered.map((s, i) => ({ id: s.id, sort_order: i + 1 })));
       res.json({ ok: true });
     })
@@ -1003,6 +1008,36 @@ export function createApp(store) {
     })
   );
 
+  // Every folder of every course — used when opening specific folders for a student
+  app.get(
+    '/api/admin/folders',
+    requireAdmin,
+    asyncHandler(async (_req, res) => {
+      res.json({ folders: await store.listAllSections() });
+    })
+  );
+
+  // Keeps only ids of folders that exist
+  async function filterExistingSectionIds(ids) {
+    if (!Array.isArray(ids)) return undefined;
+    const known = new Set((await store.listAllSections()).map((s) => Number(s.id)));
+    return [...new Set(ids.map(Number))].filter((id) => known.has(id));
+  }
+
+  async function saveStudentFolders(studentId, sectionIds) {
+    if (!sectionIds) return;
+    try {
+      await store.setStudentSections(studentId, sectionIds);
+    } catch (err) {
+      if (err.schemaMissing) {
+        const e = new Error('تفعيل فولدرات معينة محتاج تشغيل ملف supabase/schema.sql في Supabase SQL Editor');
+        e.status = 503;
+        throw e;
+      }
+      throw err;
+    }
+  }
+
   // Admin Student Management
   app.get(
     '/api/admin/students',
@@ -1035,8 +1070,10 @@ export function createApp(store) {
         return res.status(409).json({ error: 'اسم المستخدم مسجل بالفعل — اختر اسماً آخر' });
       }
 
+      const section_ids = await filterExistingSectionIds(req.body?.section_ids);
       const student = await store.createStudent({ full_name, username, phone, password, notes, course_ids });
-      res.status(201).json({ student });
+      await saveStudentFolders(student.id, section_ids);
+      res.status(201).json({ student: { ...student, section_ids: section_ids || [] } });
     })
   );
 
@@ -1061,6 +1098,7 @@ export function createApp(store) {
         password: password || undefined,
         course_ids: Array.isArray(req.body?.course_ids) ? await store.filterExistingCourseIds(req.body.course_ids) : undefined,
       });
+      await saveStudentFolders(studentId, await filterExistingSectionIds(req.body?.section_ids));
       res.json({ ok: true });
     })
   );

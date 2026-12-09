@@ -3,6 +3,7 @@ import path from 'node:path';
 import bcrypt from 'bcryptjs';
 import { db, initDatabase, getSetting, setSetting, PDF_STORAGE_DIR, COVERS_STORAGE_DIR } from './db.js';
 import { lessonDownloadable } from './utils.js';
+import { lessonInOpenFolder, openFolderIds } from './folderAccess.js';
 
 function inTransaction(fn) {
   db.exec('BEGIN');
@@ -14,6 +15,24 @@ function inTransaction(fn) {
     db.exec('ROLLBACK');
     throw err;
   }
+}
+
+// Folder grants of a student: [{ section_id, course_id }]
+function folderGrants(userId) {
+  return db
+    .prepare('SELECT sa.section_id, cs.course_id FROM section_access sa JOIN course_sections cs ON cs.id = sa.section_id WHERE sa.user_id = ?')
+    .all(userId)
+    .map((r) => ({ section_id: Number(r.section_id), course_id: Number(r.course_id) }));
+}
+
+function courseSections(courseId) {
+  return db.prepare('SELECT id, title, sort_order, parent_id FROM course_sections WHERE course_id = ? ORDER BY sort_order ASC, id ASC').all(courseId);
+}
+
+// Folders of this course the student can open (empty set = none)
+function openFoldersFor(userId, courseId, sections) {
+  const granted = folderGrants(userId).filter((g) => g.course_id === Number(courseId)).map((g) => g.section_id);
+  return granted.length ? openFolderIds(sections || courseSections(courseId), granted) : new Set();
 }
 
 export function createSqliteStore() {
@@ -127,6 +146,7 @@ export function createSqliteStore() {
         const rows = db.prepare('SELECT course_id FROM enrollments WHERE user_id = ?').all(user.id);
         for (const r of rows) enrolledIds.add(Number(r.course_id));
       }
+      const partialIds = new Set(user?.role === 'student' ? folderGrants(user.id).map((g) => g.course_id) : []);
 
       const lessonsStmt = db.prepare('SELECT id, title, description, type, duration_label, sort_order FROM lessons WHERE course_id = ? ORDER BY sort_order ASC, id ASC');
       const countStmt = db.prepare(`
@@ -139,7 +159,8 @@ export function createSqliteStore() {
 
       return courses.map((c) => {
         const counts = countStmt.get(c.id) || { video_count: 0, pdf_count: 0, drive_count: 0 };
-        const hasAccess = isAdmin || enrolledIds.has(Number(c.id));
+        const full = isAdmin || enrolledIds.has(Number(c.id));
+        const hasAccess = full || partialIds.has(Number(c.id));
         const previewLessons = lessonsStmt.all(c.id).map((l) => ({
           id: l.id,
           title: l.title,
@@ -155,6 +176,7 @@ export function createSqliteStore() {
           pdf_count: Number(counts.pdf_count || 0),
           drive_count: Number(counts.drive_count || 0),
           has_access: hasAccess,
+          access_scope: full ? 'full' : hasAccess ? 'partial' : 'none',
           lessons_preview: previewLessons,
         };
       });
@@ -166,10 +188,10 @@ export function createSqliteStore() {
       const isAdmin = user?.role === 'admin' || user?.role === 'editor';
       if (!course.is_published && !isAdmin) return null;
 
-      let hasAccess = isAdmin;
-      if (!hasAccess && user?.role === 'student') {
+      let fullAccess = isAdmin;
+      if (!fullAccess && user?.role === 'student') {
         const enr = db.prepare('SELECT 1 FROM enrollments WHERE user_id = ? AND course_id = ?').get(user.id, courseId);
-        hasAccess = Boolean(enr);
+        fullAccess = Boolean(enr);
       }
 
       const lessonsRaw = db.prepare('SELECT * FROM lessons WHERE course_id = ? ORDER BY sort_order ASC, id ASC').all(courseId);
@@ -179,9 +201,14 @@ export function createSqliteStore() {
         for (const r of progRows) completedSet.add(Number(r.lesson_id));
       }
 
-      const sections = db.prepare('SELECT id, title, sort_order FROM course_sections WHERE course_id = ? ORDER BY sort_order ASC, id ASC').all(courseId);
+      const sections = courseSections(courseId);
+      // Not the whole course? Maybe some folders were opened for this student.
+      const openFolders = !fullAccess && user?.role === 'student' ? openFoldersFor(user.id, courseId, sections) : new Set();
+      const hasAccess = fullAccess || openFolders.size > 0;
 
-      const lessons = lessonsRaw.map((l) => ({
+      const lessons = lessonsRaw.map((l) => {
+        const canOpen = fullAccess || lessonInOpenFolder(l, openFolders);
+        return {
         id: l.id,
         course_id: l.course_id,
         section_id: l.section_id ?? null,
@@ -192,8 +219,9 @@ export function createSqliteStore() {
         sort_order: l.sort_order,
         completed: completedSet.has(Number(l.id)),
         downloadable: lessonDownloadable(l),
-        // Protected fields ONLY returned if enrolled or admin
-        ...(hasAccess
+        locked: hasAccess && !canOpen ? true : undefined,
+        // Protected fields ONLY returned if enrolled (or the lesson's folder is opened) or admin
+        ...(canOpen
           ? {
               download_url: isAdmin ? l.download_url || '' : undefined,
               youtube_id: l.type === 'video' ? l.youtube_id : undefined,
@@ -202,12 +230,14 @@ export function createSqliteStore() {
               pdf_size: l.type === 'pdf' ? l.pdf_size : undefined,
             }
           : {}),
-      }));
+        };
+      });
 
       return {
         ...course,
         is_published: Boolean(course.is_published),
         has_access: hasAccess,
+        access_scope: fullAccess ? 'full' : hasAccess ? 'partial' : 'none',
         sections,
         lessons,
       };
@@ -221,7 +251,8 @@ export function createSqliteStore() {
       const course = db.prepare('SELECT is_published FROM courses WHERE id = ?').get(lesson.course_id);
       if (!course?.is_published) return { lesson, hasAccess: false };
       const enr = db.prepare('SELECT 1 FROM enrollments WHERE user_id = ? AND course_id = ?').get(user.id, lesson.course_id);
-      return { lesson, hasAccess: Boolean(enr) };
+      if (enr) return { lesson, hasAccess: true };
+      return { lesson, hasAccess: lessonInOpenFolder(lesson, openFoldersFor(user.id, lesson.course_id)) };
     },
 
     async toggleLessonProgress(userId, lessonId, completed) {
@@ -317,9 +348,11 @@ export function createSqliteStore() {
       return db.prepare('SELECT * FROM course_sections WHERE id = ?').get(sectionId) || null;
     },
 
-    async createSection(courseId, title) {
+    async createSection(courseId, title, parentId = null) {
       const maxOrder = db.prepare('SELECT COALESCE(MAX(sort_order), 0) AS m FROM course_sections WHERE course_id = ?').get(courseId).m;
-      const res = db.prepare('INSERT INTO course_sections (course_id, title, sort_order) VALUES (?, ?, ?)').run(courseId, title, Number(maxOrder) + 1);
+      const res = db
+        .prepare('INSERT INTO course_sections (course_id, title, sort_order, parent_id) VALUES (?, ?, ?, ?)')
+        .run(courseId, title, Number(maxOrder) + 1, parentId || null);
       return db.prepare('SELECT * FROM course_sections WHERE id = ?').get(Number(res.lastInsertRowid));
     },
 
@@ -327,11 +360,27 @@ export function createSqliteStore() {
       db.prepare('UPDATE course_sections SET title = ? WHERE id = ?').run(title, sectionId);
     },
 
-    // The folder's lessons are kept — they move to "بدون فولدر"
+    // The folder's lessons and sub-folders are kept — they move one level up
     async deleteSection(sectionId) {
       inTransaction(() => {
-        db.prepare('UPDATE lessons SET section_id = NULL WHERE section_id = ?').run(sectionId);
+        const parent = db.prepare('SELECT parent_id FROM course_sections WHERE id = ?').get(sectionId)?.parent_id ?? null;
+        db.prepare('UPDATE lessons SET section_id = ? WHERE section_id = ?').run(parent, sectionId);
+        db.prepare('UPDATE course_sections SET parent_id = ? WHERE parent_id = ?').run(parent, sectionId);
         db.prepare('DELETE FROM course_sections WHERE id = ?').run(sectionId);
+      });
+    },
+
+    // Every folder of every course (admin: choosing folders for a student)
+    async listAllSections() {
+      return db.prepare('SELECT id, course_id, title, sort_order, parent_id FROM course_sections ORDER BY course_id, sort_order ASC, id ASC').all();
+    },
+
+    // Replace the folders opened for a student
+    async setStudentSections(studentId, sectionIds) {
+      inTransaction(() => {
+        db.prepare('DELETE FROM section_access WHERE user_id = ?').run(studentId);
+        const ins = db.prepare('INSERT OR IGNORE INTO section_access (user_id, section_id) SELECT ?, id FROM course_sections WHERE id = ?');
+        for (const id of sectionIds) ins.run(studentId, Number(id));
       });
     },
 
@@ -375,10 +424,12 @@ export function createSqliteStore() {
         .prepare("SELECT id, full_name, username, phone, is_active, approval_status, download_status, notes, login_count, last_login_at, created_at FROM users WHERE role = 'student' ORDER BY id DESC")
         .all();
       const enrStmt = db.prepare('SELECT course_id FROM enrollments WHERE user_id = ?');
+      const secStmt = db.prepare('SELECT section_id FROM section_access WHERE user_id = ?');
       return students.map((s) => ({
         ...s,
         is_active: Boolean(s.is_active),
         course_ids: enrStmt.all(s.id).map((r) => Number(r.course_id)),
+        section_ids: secStmt.all(s.id).map((r) => Number(r.section_id)),
       }));
     },
 

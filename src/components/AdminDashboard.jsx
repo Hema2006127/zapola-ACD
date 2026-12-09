@@ -38,6 +38,8 @@ import TelegramPanel from './TelegramPanel';
 import EditorsPanel from './EditorsPanel';
 import LoginLog from './LoginLog';
 import { apiRequest } from '../lib/api';
+import StudentFolderPicker from './StudentFolderPicker';
+import { folderPaths } from '../lib/folders';
 import { compressImage } from '../lib/compressImage';
 import { uploadPdfLesson, pdfTitleFromName } from '../lib/uploadPdf';
 import { driveContentLabel } from './DriveViewer';
@@ -105,8 +107,14 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
     notes: '',
     is_active: true,
     course_ids: [],
+    section_ids: [],
     fromRequestId: null,
   });
+  const [allFolders, setAllFolders] = useState([]); // every folder of every course (student folder access)
+  const loadFolders = () =>
+    apiRequest('/api/admin/folders')
+      .then((d) => setAllFolders(d.folders || []))
+      .catch(() => {});
 
   // Credentials share modal
   const [shareCreds, setShareCreds] = useState(null);
@@ -131,6 +139,7 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
       setStats(ov.stats);
       setStudents(st.students);
       setAccessRequests(ar.requests || []);
+      loadFolders();
     } catch (err) {
       showToast(err.message);
     }
@@ -364,13 +373,17 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
     }
   };
 
-  const addSection = () => {
-    const title = window.prompt('اسم الفولدر الجديد (مثال: Chapter 5 أو Week 3)');
+  // parent: create it inside that folder
+  const addSection = (parent = null) => {
+    const title = window.prompt(parent ? `اسم الفولدر الجديد جوه "${parent.title}"` : 'اسم الفولدر الجديد (مثال: Chapter 5 أو Week 3)');
     if (!title?.trim()) return;
     runFolderAction(async () => {
-      const data = await apiRequest(`/api/admin/courses/${selectedCourseId}/sections`, { method: 'POST', body: JSON.stringify({ title }) });
+      const data = await apiRequest(`/api/admin/courses/${selectedCourseId}/sections`, {
+        method: 'POST',
+        body: JSON.stringify({ title, parent_id: parent ? parent.id : null }),
+      });
       setTargetSectionId(String(data.section.id));
-    }, `تم إنشاء فولدر "${title.trim()}" — الدروس الجديدة هتتضاف فيه`);
+    }, `تم إنشاء فولدر "${title.trim()}"${parent ? ` جوه "${parent.title}"` : ''} — الدروس الجديدة هتتضاف فيه`);
   };
 
   const renameSection = (sec) => {
@@ -380,7 +393,7 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
   };
 
   const deleteSection = (sec) => {
-    if (!window.confirm(`حذف فولدر "${sec.title}"؟\nالدروس اللي جواه مش هتتمسح — هتتنقل لـ "بدون فولدر".`)) return;
+    if (!window.confirm(`حذف فولدر "${sec.title}"؟\nالدروس والفولدرات اللي جواه مش هتتمسح — هتتنقل للمستوى اللي فوقه.`)) return;
     runFolderAction(() => apiRequest(`/api/admin/sections/${sec.id}`, { method: 'DELETE' }), 'تم حذف الفولدر');
   };
 
@@ -420,8 +433,10 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
       notes: prefill?.message || '',
       is_active: true,
       course_ids: prefill?.course_id ? [Number(prefill.course_id)] : courses[0] ? [courses[0].id] : [],
+      section_ids: [],
       fromRequestId: prefill?.id || null,
     });
+    loadFolders();
     setStudentModalOpen(true);
   };
 
@@ -435,8 +450,10 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
       notes: s.notes || '',
       is_active: Boolean(s.is_active),
       course_ids: s.course_ids || [],
+      section_ids: s.section_ids || [],
       fromRequestId: null,
     });
+    loadFolders();
     setStudentModalOpen(true);
   };
 
@@ -452,11 +469,19 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
 
   const saveStudent = async (e) => {
     e.preventDefault();
+    const fullCourses = new Set(studentForm.course_ids.map(Number));
+    const payload = {
+      ...studentForm,
+      section_ids: studentForm.section_ids.filter((sid) => {
+        const f = allFolders.find((x) => Number(x.id) === Number(sid));
+        return f && !fullCourses.has(Number(f.course_id));
+      }),
+    };
     try {
       if (editingStudent) {
         await apiRequest(`/api/admin/students/${editingStudent.id}`, {
           method: 'PUT',
-          body: JSON.stringify(studentForm),
+          body: JSON.stringify(payload),
         });
         if (studentForm.password) {
           setShareCreds({
@@ -471,7 +496,7 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
       } else {
         await apiRequest('/api/admin/students', {
           method: 'POST',
-          body: JSON.stringify(studentForm),
+          body: JSON.stringify(payload),
         });
         setShareCreds({
           full_name: studentForm.full_name,
@@ -867,13 +892,13 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
                     onChange={(e) => setTargetSectionId(e.target.value)}
                   >
                     <option value="">بدون فولدر</option>
-                    {(courseDetail.sections || []).map((sec) => (
+                    {folderPaths(courseDetail.sections).map((sec) => (
                       <option key={sec.id} value={String(sec.id)}>
-                        📁 {sec.title}
+                        📁 {sec.path}
                       </option>
                     ))}
                   </select>
-                  <button type="button" onClick={addSection} className="btn btn-gold btn-sm">
+                  <button type="button" onClick={() => addSection()} className="btn btn-gold btn-sm">
                     <FolderPlus size={16} />
                     <span>فولدر جديد</span>
                   </button>
@@ -1064,12 +1089,18 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
                     <p style={{ color: 'var(--muted)', margin: 0 }}>لا توجد دروس بعد في هذا الكورس.</p>
                   ) : (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
-                      {adminLessonGroups(courseDetail).map((group, gIdx, allGroups) => (
+                      {adminLessonGroups(courseDetail).map((group, _i, allGroups) => (
                         <div
                           key={group.key}
                           style={
                             group.section
-                              ? { border: '1px solid rgba(196,150,58,0.45)', borderRadius: '14px', padding: '0.7rem', background: 'var(--surface-cream)' }
+                              ? {
+                                  border: '1px solid rgba(196,150,58,0.45)',
+                                  borderRadius: '14px',
+                                  padding: '0.7rem',
+                                  background: group.depth ? 'var(--surface)' : 'var(--surface-cream)',
+                                  marginInlineStart: `${group.depth * 26}px`,
+                                }
                               : undefined
                           }
                         >
@@ -1077,12 +1108,16 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
                             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '0.6rem', flexWrap: 'wrap' }}>
                               <Folder size={18} color="#9a6e17" />
                               <strong style={{ color: 'var(--navy-deep)', flex: 1, minWidth: '120px' }}>
+                                {group.depth > 0 && <span style={{ color: 'var(--muted)', fontWeight: 600, fontSize: '0.8rem' }}>{group.parentPath} › </span>}
                                 {group.section.title} <span style={{ color: 'var(--muted)', fontWeight: 600, fontSize: '0.8rem' }}>({group.lessons.length})</span>
                               </strong>
-                              <button type="button" title="تحريك لفوق" style={iconBtn} disabled={gIdx === firstFolderIndex(allGroups)} onClick={() => moveSection(group.section, 'up')}>
+                              <button type="button" title="فولدر جديد جوه الفولدر ده" style={{ ...iconBtn, color: '#9a6e17' }} onClick={() => addSection(group.section)}>
+                                <FolderPlus size={14} />
+                              </button>
+                              <button type="button" title="تحريك لفوق" style={iconBtn} disabled={group.first} onClick={() => moveSection(group.section, 'up')}>
                                 <ArrowUp size={14} />
                               </button>
-                              <button type="button" title="تحريك لتحت" style={iconBtn} disabled={gIdx === allGroups.length - 1} onClick={() => moveSection(group.section, 'down')}>
+                              <button type="button" title="تحريك لتحت" style={iconBtn} disabled={group.last} onClick={() => moveSection(group.section, 'down')}>
                                 <ArrowDown size={14} />
                               </button>
                               <button type="button" title="تغيير الاسم" style={iconBtn} onClick={() => renameSection(group.section)}>
@@ -1099,7 +1134,9 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
                           {group.lessons.length === 0 ? (
                             group.section && (
                               <p style={{ margin: 0, fontSize: '0.8rem', color: 'var(--muted)' }}>
-                                الفولدر فاضي — اختاره فوق في «الدروس الجديدة هتتضاف في» وضيف فيديوهات أو ملفات، أو انقل له دروس موجودة.
+                                {group.hasChildren
+                                  ? 'مفيش دروس هنا مباشرة — المحتوى في الفولدرات اللي جواه.'
+                                  : 'الفولدر فاضي — اختاره فوق في «الدروس الجديدة هتتضاف في» وضيف فيديوهات أو ملفات، أو انقل له دروس موجودة، أو اعمل فولدر جواه.'}
                               </p>
                             )
                           ) : (
@@ -1167,9 +1204,9 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
                                         onChange={(e) => setLessonFolder(l, e.target.value)}
                                       >
                                         <option value="">بدون فولدر</option>
-                                        {courseDetail.sections.map((sec) => (
+                                        {folderPaths(courseDetail.sections).map((sec) => (
                                           <option key={sec.id} value={String(sec.id)}>
-                                            📁 {sec.title}
+                                            📁 {sec.path}
                                           </option>
                                         ))}
                                       </select>
@@ -1399,7 +1436,7 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
                       )}
 
                       <div style={{ display: 'flex', flexWrap: 'wrap', gap: '5px', marginTop: '0.6rem' }}>
-                        {enrolledCourses.length === 0 ? (
+                        {enrolledCourses.length === 0 && !(s.section_ids || []).length ? (
                           <span style={{ fontSize: '0.76rem', color: 'var(--amber-text)' }}>غير مشترك في أي كورس</span>
                         ) : (
                           enrolledCourses.map((c) => (
@@ -1418,6 +1455,15 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
                             </span>
                           ))
                         )}
+                        {studentFolderLabels(s, courses, allFolders).map((label) => (
+                          <span
+                            key={label}
+                            title="فولدر مفعّل للطالب (مش الكورس كامل)"
+                            style={{ fontSize: '0.73rem', background: 'var(--tint-green)', color: 'var(--green-text)', padding: '2px 8px', borderRadius: '8px', fontWeight: 700 }}
+                          >
+                            📁 {label}
+                          </span>
+                        ))}
                       </div>
                     </div>
 
@@ -1760,6 +1806,14 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
             </div>
           </div>
 
+          <StudentFolderPicker
+            courses={courses}
+            folders={allFolders}
+            courseIds={studentForm.course_ids}
+            value={studentForm.section_ids}
+            onChange={(ids) => setStudentForm((prev) => ({ ...prev, section_ids: ids }))}
+          />
+
           {editingStudent && (
             <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.9rem', fontWeight: 700 }}>
               <input
@@ -1905,17 +1959,40 @@ function formatSignupDate(value) {
   return Number.isNaN(date.getTime()) ? str : date.toLocaleString('ar-EG');
 }
 
-// Admin view of a course's lessons: "بدون فولدر" first, then every folder (empty ones too, so they can be filled).
+// Admin view of a course's lessons: "بدون فولدر" first, then every folder in tree order
+// (folders inside folders are indented; empty ones are shown too, so they can be filled).
 function adminLessonGroups(course) {
   const lessons = course?.lessons || [];
-  const sections = course?.sections || [];
-  const known = new Set(sections.map((sec) => Number(sec.id)));
+  const tree = folderPaths(course?.sections);
+  const known = new Set(tree.map((sec) => Number(sec.id)));
+  const siblingsOf = (sec) => tree.filter((x) => x.parent === sec.parent);
   return [
-    { key: 'none', section: null, lessons: lessons.filter((l) => !l.section_id || !known.has(Number(l.section_id))) },
-    ...sections.map((sec) => ({ key: `s${sec.id}`, section: sec, lessons: lessons.filter((l) => Number(l.section_id) === Number(sec.id)) })),
+    { key: 'none', section: null, depth: 0, lessons: lessons.filter((l) => !l.section_id || !known.has(Number(l.section_id))) },
+    ...tree.map((sec) => {
+      const sibs = siblingsOf(sec);
+      return {
+        key: `s${sec.id}`,
+        section: sec,
+        depth: sec.depth,
+        parentPath: sec.path.split(' › ').slice(0, -1).join(' › '),
+        first: sibs[0]?.id === sec.id,
+        last: sibs[sibs.length - 1]?.id === sec.id,
+        hasChildren: tree.some((x) => x.parent === Number(sec.id)),
+        lessons: lessons.filter((l) => Number(l.section_id) === Number(sec.id)),
+      };
+    }),
   ];
 }
 
-function firstFolderIndex(groups) {
-  return groups.findIndex((g) => g.section);
+// "Course › Week 1 › lec" for every folder opened for a student
+function studentFolderLabels(student, courses, folders) {
+  const ids = new Set((student.section_ids || []).map(Number));
+  if (!ids.size) return [];
+  const out = [];
+  for (const c of courses) {
+    for (const f of folderPaths(folders.filter((x) => Number(x.course_id) === Number(c.id)))) {
+      if (ids.has(Number(f.id))) out.push(`${c.title} › ${f.path}`);
+    }
+  }
+  return out;
 }
