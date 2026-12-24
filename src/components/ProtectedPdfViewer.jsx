@@ -55,7 +55,8 @@ export default function ProtectedPdfViewer({ lessonId, title }) {
 
       try {
         const buf = await fetchPdfBytes(lessonId);
-        loadedDoc = await pdfjsLib.getDocument({ data: new Uint8Array(buf) }).promise;
+        // isEvalSupported: false → a malicious PDF can't run code through font tricks
+        loadedDoc = await pdfjsLib.getDocument({ data: new Uint8Array(buf), isEvalSupported: false }).promise;
         if (cancelled) {
           loadedDoc.destroy();
           return;

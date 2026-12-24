@@ -11,7 +11,7 @@ export async function signAuthToken(store, user) {
       sv: user.session_version,
     },
     secret,
-    { expiresIn: '7d' }
+    { expiresIn: '7d', algorithm: 'HS256' }
   );
 }
 
@@ -31,7 +31,7 @@ export async function verifyAuthCookie(store, req) {
   if (!token) return null;
   try {
     const secret = await store.getSetting('jwt_secret');
-    const payload = jwt.verify(token, secret);
+    const payload = jwt.verify(token, secret, { algorithms: ['HS256'] });
     const user = await store.findUserById(payload.sub);
     if (!user || !user.is_active) return null;
     // Self-registered accounts can't use the platform until the teacher approves them

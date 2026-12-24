@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Lock, User, KeyRound, Eye, EyeOff, ArrowLeft, Info, UserPlus } from 'lucide-react';
+import { Lock, User, KeyRound, Eye, EyeOff, ArrowLeft, UserPlus } from 'lucide-react';
 import Modal from './Modal';
 import { apiRequest } from '../lib/api';
 
@@ -9,7 +9,6 @@ export default function LoginModal({ open, onClose, onSuccess, onOpenSignup }) {
   const [showPass, setShowPass] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const [showDemo, setShowDemo] = useState(false);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -29,12 +28,6 @@ export default function LoginModal({ open, onClose, onSuccess, onOpenSignup }) {
     } finally {
       setLoading(false);
     }
-  };
-
-  const fillDemo = (u, p) => {
-    setUsername(u);
-    setPassword(p);
-    setError('');
   };
 
   return (
@@ -73,7 +66,8 @@ export default function LoginModal({ open, onClose, onSuccess, onOpenSignup }) {
               type="text"
               className="input"
               style={{ paddingRight: '2.4rem' }}
-              placeholder="مثال: student1 أو admin"
+              placeholder="اسم المستخدم بتاعك"
+              autoComplete="username"
               value={username}
               onChange={(e) => setUsername(e.target.value)}
               required
@@ -94,6 +88,7 @@ export default function LoginModal({ open, onClose, onSuccess, onOpenSignup }) {
               className="input"
               style={{ paddingRight: '2.4rem', paddingLeft: '2.5rem' }}
               placeholder="••••••••"
+              autoComplete="current-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               required
@@ -154,39 +149,6 @@ export default function LoginModal({ open, onClose, onSuccess, onOpenSignup }) {
           </div>
         </div>
 
-        {/* Collapsible Demo Credentials Helper — development only, never shipped in the production build */}
-        {import.meta.env.DEV && (
-        <div style={{ borderTop: '1px dashed var(--border-warm)', paddingTop: '0.75rem' }}>
-          <button
-            type="button"
-            onClick={() => setShowDemo((v) => !v)}
-            style={{
-              background: 'none',
-              border: 'none',
-              color: 'var(--muted)',
-              fontSize: '0.82rem',
-              cursor: 'pointer',
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '6px',
-              padding: 0,
-            }}
-          >
-            <Info size={14} />
-            <span>{showDemo ? 'إخفاء بيانات التجربة السريعة' : 'عرض بيانات التجربة السريعة (للمعاينة)'}</span>
-          </button>
-          {showDemo && (
-            <div style={{ display: 'flex', gap: '8px', marginTop: '0.6rem', flexWrap: 'wrap' }}>
-              <button type="button" className="btn btn-outline btn-sm" onClick={() => fillDemo('admin', 'admin123')}>
-                ملء حساب المعلم (admin)
-              </button>
-              <button type="button" className="btn btn-outline btn-sm" onClick={() => fillDemo('student1', '123456')}>
-                ملء حساب طالب (student1)
-              </button>
-            </div>
-          )}
-        </div>
-        )}
       </form>
     </Modal>
   );

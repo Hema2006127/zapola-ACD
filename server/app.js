@@ -1,6 +1,7 @@
 // The Express API (all /api routes). Used by:
 //   server/index.js — local / VPS / Render: also serves the built frontend and listens on a port
 //   api/index.js    — Vercel serverless function
+import crypto from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
@@ -23,6 +24,7 @@ import {
 import { DEFAULT_ADMIN_PASSWORD, MIN_PASSWORD_LENGTH } from './config.js';
 import { createRateLimiter } from './rateLimit.js';
 import { trackLogin } from './security.js';
+import { detectImageType, loginLockSeconds, safeCoverUrl, sameSiteOnly, securityHeaders } from './hardening.js';
 import {
   LINK_CODE_KEY,
   escapeHtml,
@@ -51,6 +53,7 @@ const requestFormLimiter = createRateLimiter({ windowMs: 10 * 60 * 1000, max: 5 
 const signupLimiter = createRateLimiter({ windowMs: 60 * 60 * 1000, max: 5 });
 
 const USERNAME_RE = /^[A-Za-z0-9_.-]{3,30}$/;
+const DUMMY_HASH = bcrypt.hashSync('not-a-real-password', 10);
 const PENDING_APPROVAL_MESSAGE = 'تم استلام طلبك ✨ زعبلوي هيقبل حسابك في أقرب وقت';
 const APPROVAL_STATUSES = ['pending', 'approved', 'rejected'];
 
@@ -121,6 +124,13 @@ function moveInList(list, id, direction) {
   return copy;
 }
 
+// Constant-time string compare (secrets)
+function sameSecret(a, b) {
+  const x = Buffer.from(String(a || ''));
+  const y = Buffer.from(String(b || ''));
+  return x.length === y.length && x.length > 0 && crypto.timingSafeEqual(x, y);
+}
+
 // "2026-01-02 10:00:00" (SQLite, UTC) or ISO → ms
 function toTime(value) {
   if (!value) return 0;
@@ -167,6 +177,10 @@ export function createApp(store) {
   }
 
   app.set('trust proxy', 1);
+  app.disable('x-powered-by');
+  app.use(securityHeaders);
+  // the Telegram webhook is checked with its own secret header
+  app.use('/api', sameSiteOnly({ exempt: ['/telegram/webhook'] }));
   app.use(cookieParser());
   app.use(express.json({ limit: '2mb' }));
   // Covers get unique file names, so browsers may keep them for a long time
@@ -268,9 +282,17 @@ export function createApp(store) {
       const userKey = username.toLowerCase();
       if (loginIpLimiter.isLimited(ipKey)) return tooManyAttempts(res, loginIpLimiter, ipKey);
       if (loginUserLimiter.isLimited(userKey)) return tooManyAttempts(res, loginUserLimiter, userKey);
+      // Same limit across every server instance (failed attempts are saved in the login history)
+      const lockSeconds = await loginLockSeconds(store, req, username);
+      if (lockSeconds) {
+        res.setHeader('Retry-After', String(lockSeconds));
+        return res.status(429).json({ error: `محاولات دخول كتير غلط — جرّب تاني بعد ${Math.ceil(lockSeconds / 60)} دقيقة` });
+      }
 
       const user = await store.findUserByUsername(username);
-      if (!user || !(await bcrypt.compare(password, user.password_hash))) {
+      // Compare against a dummy hash when the user doesn't exist, so the response time doesn't reveal which usernames exist
+      const passwordOk = await bcrypt.compare(password, user?.password_hash || DUMMY_HASH);
+      if (!user || !passwordOk) {
         loginIpLimiter.hit(ipKey);
         loginUserLimiter.hit(userKey);
         trackLogin(store, req, { user, username, success: false, reason: user ? 'wrong_password' : 'no_user' });
@@ -672,11 +694,12 @@ export function createApp(store) {
     uploadCover.single('image'),
     asyncHandler(async (req, res) => {
       if (!req.file) return res.status(400).json({ error: 'يرجى اختيار صورة' });
-      const ext = path.extname(req.file.originalname).toLowerCase() || '.jpg';
-      const safeExt = ['.png', '.jpg', '.jpeg', '.webp'].includes(ext) ? ext : '.jpg';
-      const filename = `cover-${Date.now()}-${Math.random().toString(36).slice(2, 8)}${safeExt}`;
+      // Trust the file's bytes, not the name / type the browser sent (blocks SVG / HTML disguised as images)
+      const kind = detectImageType(req.file.buffer);
+      if (!kind) return res.status(400).json({ error: 'الصورة لازم تكون JPG أو PNG أو WEBP' });
+      const filename = `cover-${Date.now()}-${Math.random().toString(36).slice(2, 8)}${kind.ext}`;
       // Supabase: public storage bucket (survives redeploys). SQLite: local data/covers.
-      const url = await store.saveCoverImage(req.file.buffer, filename, req.file.mimetype);
+      const url = await store.saveCoverImage(req.file.buffer, filename, kind.mime);
       res.status(201).json({ url });
     })
   );
@@ -695,7 +718,7 @@ export function createApp(store) {
         category: sanitizeText(req.body?.category, 80) || 'عام',
         instructor: sanitizeText(req.body?.instructor, 100) || 'أ. زعبوله',
         cover_theme: ['navy', 'emerald', 'burgundy', 'bronze'].includes(req.body?.cover_theme) ? req.body.cover_theme : 'navy',
-        cover_image: sanitizeText(req.body?.cover_image, 400),
+        cover_image: safeCoverUrl(req.body?.cover_image),
         price_label: sanitizeText(req.body?.price_label, 80) || 'اطلب من المعلم',
         is_published: req.body?.is_published !== false,
       });
@@ -718,7 +741,7 @@ export function createApp(store) {
         category: sanitizeText(req.body?.category, 80) || 'عام',
         instructor: sanitizeText(req.body?.instructor, 100) || 'أ. زعبوله',
         cover_theme: ['navy', 'emerald', 'burgundy', 'bronze'].includes(req.body?.cover_theme) ? req.body.cover_theme : 'navy',
-        cover_image: sanitizeText(req.body?.cover_image, 400),
+        cover_image: safeCoverUrl(req.body?.cover_image),
         price_label: sanitizeText(req.body?.price_label, 80) || 'اطلب من المعلم',
         is_published: req.body?.is_published !== false,
       });
@@ -1361,7 +1384,7 @@ export function createApp(store) {
   app.post(
     '/api/telegram/webhook',
     asyncHandler(async (req, res) => {
-      if (!telegramEnabled() || req.get('x-telegram-bot-api-secret-token') !== webhookSecret()) {
+      if (!telegramEnabled() || !sameSecret(req.get('x-telegram-bot-api-secret-token'), webhookSecret())) {
         return res.status(401).json({ error: 'unauthorized' });
       }
       try {
@@ -1494,7 +1517,11 @@ export function createApp(store) {
       return res.status(400).json({ error: err.message });
     }
     console.error('[API Error]', err);
-    res.status(err.status || 500).json({ error: err.message || 'حدث خطأ في الخادم' });
+    const status = Number(err.status || err.statusCode) || 500;
+    // body-parser errors (bad JSON / too large) are the client's; anything else unexpected stays private
+    if (err.type === 'entity.parse.failed') return res.status(400).json({ error: 'بيانات غير صالحة' });
+    if (err.type === 'entity.too.large') return res.status(413).json({ error: 'حجم البيانات أكبر من المسموح' });
+    res.status(status).json({ error: status >= 500 && !err.expose && !err.status ? 'حدث خطأ في الخادم — حاول مرة تانية' : err.message });
   });
 
   return app;
