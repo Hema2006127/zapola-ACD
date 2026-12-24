@@ -230,6 +230,8 @@ export function initDatabase() {
   migrateUsersForEditorRole();
   migrateLessonsTableForDrive();
   addColumnIfMissing('lessons', 'section_id', 'INTEGER REFERENCES course_sections(id) ON DELETE SET NULL');
+  // Last time the user had the site open (assistants: online / offline)
+  addColumnIfMissing('users', 'last_seen_at', 'TEXT');
   // Folder inside a folder
   addColumnIfMissing('course_sections', 'parent_id', 'INTEGER REFERENCES course_sections(id) ON DELETE CASCADE');
   // Specific folders opened for a student (instead of the whole course)

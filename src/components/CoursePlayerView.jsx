@@ -15,8 +15,7 @@ import {
   Send,
   Clock,
   Folder,
-  FolderOpen,
-  ChevronDown,
+  Home,
 } from 'lucide-react';
 import ProtectedVideoPlayer from './ProtectedVideoPlayer';
 import LessonDownloadButton from './LessonDownloadButton';
@@ -37,7 +36,13 @@ export default function CoursePlayerView({ courseId, user, onBack, onOpenLogin, 
   const [accessStatus, setAccessStatus] = useState(null);
   const [requesting, setRequesting] = useState(false);
   const [requestError, setRequestError] = useState('');
-  const [openFolders, setOpenFolders] = useState({}); // folder key → open/closed (overrides the default)
+  // Folder shown in the sidebar: undefined = follow the lesson being watched, null = top of the course
+  const [browseKey, setBrowseKey] = useState(undefined);
+
+  // Next / previous lesson (or picking one) → the sidebar follows it into its folder
+  useEffect(() => {
+    setBrowseKey(undefined);
+  }, [activeLessonId, courseId]);
 
   const loadCourse = async () => {
     setLoading(true);
@@ -201,63 +206,84 @@ export default function CoursePlayerView({ courseId, user, onBack, onOpenLogin, 
               );
   };
 
-  const containsActive = (node) => node.lessons.some((l) => l.id === activeLesson?.id) || node.children.some(containsActive);
-  const anyFolderActive = tree.folders.some(containsActive);
+  // ---- Sidebar: one folder at a time (like a file manager) ----
+  const nodeByKey = new Map();
+  const parentKey = new Map();
+  const index = (nodes, parent) =>
+    nodes.forEach((n) => {
+      nodeByKey.set(n.key, n);
+      parentKey.set(n.key, parent);
+      index(n.children, n.key);
+    });
+  index(tree.folders, null);
+  const activeFolderKey = activeLesson?.section_id != null && nodeByKey.has(String(activeLesson.section_id)) ? String(activeLesson.section_id) : null;
+  const currentKey = browseKey === undefined ? activeFolderKey : browseKey;
+  const current = currentKey ? nodeByKey.get(currentKey) : null;
+  const crumbs = [];
+  for (let k = currentKey; k; k = parentKey.get(k)) crumbs.unshift(nodeByKey.get(k));
+  const shownFolders = (current ? current.children : tree.folders).filter((n) => n.total > 0);
+  const shownLessons = current ? current.lessons : tree.lessons;
+  const holdsActive = (node) => node.lessons.some((l) => l.id === activeLesson?.id) || node.children.some(holdsActive);
 
-  // A folder (and the folders inside it) — folders with nothing inside are hidden from students
-  const renderFolder = (node, depth) => {
-    if (!node.total) return null;
-    const isOpen = openFolders[node.key] ?? (containsActive(node) || !anyFolderActive);
+  const renderFolderRow = (node) => {
     const nodeLessons = flattenTree({ lessons: [], folders: [node] });
     const done = nodeLessons.filter((l) => l.completed && !l.locked).length;
     const allLocked = course.has_access && nodeLessons.every((l) => l.locked);
+    const here = course.has_access && holdsActive(node);
+    const parts = [`${node.total} ${node.total > 10 || node.total < 3 ? 'درس' : 'دروس'}`];
+    const subCount = node.children.filter((c) => c.total > 0).length;
+    if (subCount) parts.push(`${subCount} فولدر جواه`);
+    if (allLocked) parts.push('مش مفعّل لك');
+    else if (course.has_access && done > 0) parts.push(done === nodeLessons.length ? 'خلصته ✓' : `خلصت ${done}`);
     return (
-      <div
+      <button
         key={node.key}
+        type="button"
+        onClick={() => setBrowseKey(node.key)}
         style={{
-          border: '1px solid var(--border-warm)',
-          borderRadius: '14px',
-          overflow: 'hidden',
-          background: depth ? 'var(--surface)' : 'var(--surface-warm)',
+          width: '100%',
+          display: 'flex',
+          alignItems: 'center',
+          gap: '10px',
+          padding: '0.75rem 0.85rem',
+          borderRadius: '12px',
+          border: here ? '1.5px solid var(--gold-accent)' : '1px solid var(--border-warm)',
+          background: 'var(--surface-warm)',
+          cursor: 'pointer',
+          textAlign: 'right',
+          opacity: allLocked ? 0.65 : 1,
         }}
       >
-        <button
-          type="button"
-          onClick={() => setOpenFolders((prev) => ({ ...prev, [node.key]: !isOpen }))}
+        <span
           style={{
-            width: '100%',
+            width: '34px',
+            height: '34px',
+            borderRadius: '10px',
+            flexShrink: 0,
             display: 'flex',
             alignItems: 'center',
-            gap: '10px',
-            padding: depth ? '0.6rem 0.75rem' : '0.75rem 0.85rem',
-            background: isOpen ? 'rgba(196, 150, 58, 0.12)' : 'transparent',
-            border: 'none',
-            cursor: 'pointer',
-            textAlign: 'right',
-            opacity: allLocked ? 0.65 : 1,
+            justifyContent: 'center',
+            background: 'rgba(196, 150, 58, 0.15)',
+            color: '#9a6e17',
           }}
         >
-          <span style={{ color: '#9a6e17', display: 'flex' }}>
-            {allLocked ? <Lock size={17} /> : isOpen ? <FolderOpen size={depth ? 17 : 19} /> : <Folder size={depth ? 17 : 19} />}
+          {allLocked ? <Lock size={16} /> : <Folder size={18} />}
+        </span>
+        <span style={{ flex: 1, minWidth: 0 }}>
+          <span style={{ display: 'block', fontWeight: 800, fontSize: '0.92rem', color: 'var(--navy-deep)' }}>{node.title}</span>
+          <span style={{ display: 'block', fontSize: '0.74rem', color: 'var(--muted)', marginTop: '1px' }}>
+            {parts.join(' • ')}
+            {here && <span style={{ color: 'var(--gold-text)', fontWeight: 700 }}> • انت هنا</span>}
           </span>
-          <span style={{ flex: 1, minWidth: 0 }}>
-            <span style={{ display: 'block', fontWeight: 800, fontSize: depth ? '0.86rem' : '0.92rem', color: 'var(--navy-deep)' }}>{node.title}</span>
-            <span style={{ display: 'block', fontSize: '0.74rem', color: 'var(--muted)', marginTop: '1px' }}>
-              {node.total} {node.total > 10 || node.total < 3 ? 'درس' : 'دروس'}
-              {allLocked ? ' • مش مفعّل لك' : course.has_access && done > 0 ? ` • خلصت ${done}` : ''}
-            </span>
-          </span>
-          <ChevronDown size={17} color="var(--muted)" style={{ transform: isOpen ? 'rotate(180deg)' : 'none', transition: 'transform 0.2s ease' }} />
-        </button>
-        {isOpen && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem', padding: '0.55rem' }}>
-            {node.lessons.map((lesson, idx) => renderLesson(lesson, idx + 1))}
-            {node.children.map((child) => renderFolder(child, depth + 1))}
-          </div>
-        )}
-      </div>
+        </span>
+        <ChevronLeft size={18} color="var(--muted)" />
+      </button>
     );
   };
+
+  const groupLabel = (text) => (
+    <div style={{ fontSize: '0.76rem', fontWeight: 800, color: 'var(--muted)', margin: '0.35rem 0.15rem 0' }}>{text}</div>
+  );
 
   const toggleCompletion = async (lesson) => {
     if (!user || !course.has_access) return;
@@ -614,8 +640,57 @@ export default function CoursePlayerView({ courseId, user, onBack, onOpenLogin, 
           </div>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
-            {tree.lessons.map((lesson, idx) => renderLesson(lesson, idx + 1))}
-            {tree.folders.map((node) => renderFolder(node, 0))}
+            {(crumbs.length > 0 || tree.folders.length > 0) && (
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  flexWrap: 'wrap',
+                  gap: '2px',
+                  padding: '0.5rem 0.6rem',
+                  borderRadius: '10px',
+                  background: 'var(--bg-ivory-soft)',
+                  fontSize: '0.8rem',
+                }}
+              >
+                <button
+                  type="button"
+                  onClick={() => setBrowseKey(null)}
+                  disabled={!current}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', background: 'none', border: 'none', padding: '2px 4px', cursor: current ? 'pointer' : 'default', color: current ? 'var(--gold-text)' : 'var(--navy-deep)', fontWeight: 800, fontFamily: 'inherit' }}
+                >
+                  <Home size={14} />
+                  <span>الكورس</span>
+                </button>
+                {crumbs.map((node, i) => (
+                  <React.Fragment key={node.key}>
+                    <ChevronLeft size={13} color="var(--muted)" />
+                    <button
+                      type="button"
+                      onClick={() => setBrowseKey(node.key)}
+                      disabled={i === crumbs.length - 1}
+                      style={{ background: 'none', border: 'none', padding: '2px 4px', cursor: i === crumbs.length - 1 ? 'default' : 'pointer', color: i === crumbs.length - 1 ? 'var(--navy-deep)' : 'var(--gold-text)', fontWeight: 800, fontFamily: 'inherit' }}
+                    >
+                      {node.title}
+                    </button>
+                  </React.Fragment>
+                ))}
+              </div>
+            )}
+            {current && (
+              <button type="button" className="btn btn-outline btn-sm" style={{ alignSelf: 'flex-start' }} onClick={() => setBrowseKey(parentKey.get(current.key) ?? null)}>
+                <ChevronRight size={15} />
+                <span>رجوع{crumbs.length > 1 ? ` لـ ${crumbs[crumbs.length - 2].title}` : ' لمحتوى الكورس'}</span>
+              </button>
+            )}
+            {/* same order as "الدرس التالي": this folder's lessons, then the folders inside it */}
+            {shownFolders.length > 0 && shownLessons.length > 0 && groupLabel(current ? `📚 الدروس في ${current.title}` : '📚 دروس عامة')}
+            {shownLessons.map((lesson, idx) => renderLesson(lesson, idx + 1))}
+            {shownFolders.length > 0 && shownLessons.length > 0 && groupLabel(current ? `📁 فولدرات جوه ${current.title}` : '📁 الفولدرات')}
+            {shownFolders.map(renderFolderRow)}
+            {shownFolders.length === 0 && shownLessons.length === 0 && (
+              <p style={{ margin: 0, color: 'var(--muted)', fontSize: '0.85rem' }}>مفيش محتوى هنا لسه.</p>
+            )}
           </div>
 
           {course.description && (

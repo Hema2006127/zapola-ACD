@@ -121,6 +121,14 @@ function moveInList(list, id, direction) {
   return copy;
 }
 
+// "2026-01-02 10:00:00" (SQLite, UTC) or ISO → ms
+function toTime(value) {
+  if (!value) return 0;
+  const str = String(value);
+  const t = new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(str) ? str : `${str.replace(' ', 'T')}Z`).getTime();
+  return Number.isNaN(t) ? 0 : t;
+}
+
 const asyncHandler = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
 export function createApp(store) {
@@ -454,12 +462,13 @@ export function createApp(store) {
   );
 
   // Student viewing activity (sent by the video player / PDF viewer every ~20s and on close).
-  // Only students are tracked — the teacher previewing lessons doesn't skew the numbers.
+  // Students and assistants are tracked (assistants are shown separately, not in the lesson stats);
+  // the teacher previewing lessons isn't.
   app.post(
     '/api/lessons/:id/activity',
     requireAuth,
     asyncHandler(async (req, res) => {
-      if (req.user.role !== 'student') return res.json({ ok: true, tracked: false });
+      if (req.user.role !== 'student' && req.user.role !== 'editor') return res.json({ ok: true, tracked: false });
       const lessonId = Number(req.params.id);
       const { lesson, hasAccess } = await store.getLessonWithAccess(lessonId, req.user);
       if (!lesson) return res.status(404).json({ error: 'الدرس غير موجود' });
@@ -1008,6 +1017,22 @@ export function createApp(store) {
     })
   );
 
+  // "I'm still here" — sent every minute while the site is open (assistants), so the admin sees who's online.
+  // Written at most once a minute per user per server instance.
+  const lastSeenWrites = new Map();
+  app.post(
+    '/api/me/ping',
+    requireAuth,
+    asyncHandler(async (req, res) => {
+      const now = Date.now();
+      if (req.user.role === 'editor' && now - (lastSeenWrites.get(req.user.id) || 0) > 50_000) {
+        lastSeenWrites.set(req.user.id, now);
+        await store.touchLastSeen(req.user.id).catch(() => {});
+      }
+      res.json({ ok: true });
+    })
+  );
+
   // Every folder of every course — used when opening specific folders for a student
   app.get(
     '/api/admin/folders',
@@ -1246,7 +1271,27 @@ export function createApp(store) {
     requireAdmin,
     asyncHandler(async (_req, res) => {
       try {
-        res.json({ editors: await store.listEditors() });
+        const editors = await store.listEditors();
+        // what each assistant watched (same data as a student's analytics)
+        const withActivity = await Promise.all(
+          editors.map(async (ed) => {
+            const rows = await store.getStudentAnalytics(ed.id).catch(() => []);
+            const latest = rows.reduce((a, r) => (!a || toTime(r.last_activity_at) > toTime(a.last_activity_at) ? r : a), null);
+            return {
+              ...ed,
+              total_seconds: rows.reduce((sum, r) => sum + Number(r.seconds_spent || 0), 0),
+              lessons_opened: rows.length,
+              last_activity_at: latest?.last_activity_at || null,
+              last_lesson_title: latest?.lesson_title || '',
+              last_course_title: latest?.course_title || '',
+              // the site pings every minute while it's open
+              online: Boolean(ed.is_active) && Date.now() - toTime(ed.last_seen_at) < 150_000,
+              // the player reports every 20s, so recent activity = watching right now
+              watching_now: Boolean(latest) && Date.now() - toTime(latest.last_activity_at) < 90_000,
+            };
+          })
+        );
+        res.json({ editors: withActivity, server_time: new Date().toISOString() });
       } catch (err) {
         res.json({ editors: [], detail: err.message });
       }

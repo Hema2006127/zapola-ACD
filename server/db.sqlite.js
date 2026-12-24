@@ -582,9 +582,13 @@ export function createSqliteStore() {
     },
 
     // ---- Assistant accounts (role 'editor'): only add content ----
+    async touchLastSeen(userId) {
+      db.prepare("UPDATE users SET last_seen_at = datetime('now') WHERE id = ?").run(userId);
+    },
+
     async listEditors() {
       return db
-        .prepare("SELECT id, full_name, username, phone, is_active, notes, login_count, last_login_at, created_at FROM users WHERE role = 'editor' ORDER BY id DESC")
+        .prepare("SELECT id, full_name, username, phone, is_active, notes, login_count, last_login_at, last_seen_at, created_at FROM users WHERE role = 'editor' ORDER BY id DESC")
         .all()
         .map((u) => ({ ...u, is_active: Boolean(u.is_active) }));
     },
@@ -675,7 +679,7 @@ export function createSqliteStore() {
                   COUNT(a.user_id) AS viewers, COALESCE(SUM(a.open_count), 0) AS total_opens,
                   COALESCE(SUM(a.seconds_spent), 0) AS total_seconds, COALESCE(SUM(a.download_count), 0) AS total_downloads
            FROM lessons l JOIN courses c ON c.id = l.course_id
-           LEFT JOIN lesson_activity a ON a.lesson_id = l.id
+           LEFT JOIN (SELECT la.* FROM lesson_activity la JOIN users su ON su.id = la.user_id AND su.role = 'student') a ON a.lesson_id = l.id
            GROUP BY l.id
            ORDER BY viewers DESC, total_seconds DESC, l.id`
         )

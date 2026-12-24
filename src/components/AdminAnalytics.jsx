@@ -11,7 +11,7 @@ function parseTimestamp(value) {
   return Number.isNaN(d.getTime()) ? null : d;
 }
 
-function timeAgo(value) {
+export function timeAgo(value) {
   const d = parseTimestamp(value);
   if (!d) return '—';
   const sec = Math.max(0, Math.floor((Date.now() - d.getTime()) / 1000));
@@ -25,7 +25,7 @@ function timeAgo(value) {
   return d.toLocaleDateString('ar-EG', { year: 'numeric', month: 'short', day: 'numeric' });
 }
 
-function formatDuration(totalSeconds) {
+export function formatDuration(totalSeconds) {
   const s = Math.max(0, Math.round(totalSeconds || 0));
   if (s === 0) return '—';
   if (s < 60) return `${s} ث`;
@@ -303,7 +303,7 @@ export default function AdminAnalytics() {
   );
 }
 
-function StudentDetail({ state }) {
+export function StudentDetail({ state, emptyText = 'لم يفتح هذا الطالب أي درس بعد.' }) {
   if (!state || state === 'loading') {
     return (
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', color: 'var(--muted)', padding: '0.6rem' }}>
@@ -313,7 +313,7 @@ function StudentDetail({ state }) {
     );
   }
   if (state.error) return <p style={{ color: 'var(--red-text)', margin: '0.5rem' }}>{state.error}</p>;
-  if (state.length === 0) return <p style={{ color: 'var(--muted)', margin: '0.5rem' }}>لم يفتح هذا الطالب أي درس بعد.</p>;
+  if (state.length === 0) return <p style={{ color: 'var(--muted)', margin: '0.5rem' }}>{emptyText}</p>;
 
   return (
     <table style={{ ...tableStyle, fontSize: '0.82rem' }}>

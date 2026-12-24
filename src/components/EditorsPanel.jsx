@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { UserCog, UserPlus, Trash2, KeyRound, Pause, Play } from 'lucide-react';
+import { UserCog, UserPlus, Trash2, KeyRound, Pause, Play, ChevronDown, ChevronUp, Clock } from 'lucide-react';
 import { apiRequest } from '../lib/api';
+import { StudentDetail, formatDuration, timeAgo } from './AdminAnalytics';
 
 const EMPTY = { full_name: '', username: '', phone: '', password: '' };
 
@@ -9,6 +10,8 @@ export default function EditorsPanel({ showToast }) {
   const [editors, setEditors] = useState([]);
   const [form, setForm] = useState(EMPTY);
   const [busy, setBusy] = useState(false);
+  const [openId, setOpenId] = useState(null); // assistant whose watched lessons are shown
+  const [detail, setDetail] = useState(null);
 
   const load = async () => {
     try {
@@ -20,7 +23,26 @@ export default function EditorsPanel({ showToast }) {
 
   useEffect(() => {
     load();
+    // keep "online" fresh while the panel is open
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') apiRequest('/api/admin/editors').then((d) => setEditors(d.editors || [])).catch(() => {});
+    }, 60_000);
+    return () => clearInterval(timer);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const toggleDetail = async (ed) => {
+    if (openId === ed.id) {
+      setOpenId(null);
+      return;
+    }
+    setOpenId(ed.id);
+    setDetail('loading');
+    try {
+      setDetail((await apiRequest(`/api/admin/analytics/students/${ed.id}`)).lessons || []);
+    } catch (err) {
+      setDetail({ error: err.message });
+    }
+  };
 
   const act = async (fn, msg) => {
     setBusy(true);
@@ -77,29 +99,59 @@ export default function EditorsPanel({ showToast }) {
       </p>
 
       {editors.map((ed) => (
-        <div
-          key={ed.id}
-          style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap', padding: '0.5rem 0.65rem', borderRadius: '10px', background: 'var(--bg-ivory)', fontSize: '0.86rem' }}
-        >
-          <span style={{ color: 'var(--ink)' }}>
-            <strong>{ed.full_name}</strong>{' '}
-            <span dir="ltr" style={{ color: 'var(--muted)' }}>
-              {ed.username}
+        <div key={ed.id} style={{ borderRadius: '10px', background: 'var(--bg-ivory)', fontSize: '0.86rem', overflow: 'hidden' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap', padding: '0.5rem 0.65rem' }}>
+            <span style={{ color: 'var(--ink)', display: 'flex', flexDirection: 'column', gap: '3px' }}>
+              <span>
+                <span
+                  title={ed.online ? 'متصل الآن' : 'مش متصل'}
+                  style={{
+                    display: 'inline-block',
+                    width: '9px',
+                    height: '9px',
+                    borderRadius: '50%',
+                    background: ed.online ? '#16a34a' : '#94a3b8',
+                    boxShadow: ed.online ? '0 0 0 3px rgba(22,163,74,0.2)' : 'none',
+                    marginInlineEnd: '6px',
+                  }}
+                />
+                <strong>{ed.full_name}</strong>{' '}
+                <span dir="ltr" style={{ color: 'var(--muted)' }}>
+                  {ed.username}
+                </span>
+                {!ed.is_active && <span style={{ color: 'var(--red-text)', fontWeight: 700 }}> — موقوف</span>}
+              </span>
+              <span style={{ fontSize: '0.78rem', color: ed.online ? 'var(--green-text)' : 'var(--muted)', fontWeight: 700 }}>
+                {ed.online ? '🟢 متصل الآن' : ed.last_seen_at ? `آخر ظهور ${timeAgo(ed.last_seen_at)}` : ed.last_login_at ? `آخر دخول ${timeAgo(ed.last_login_at)}` : 'لسه مادخلش'}
+                {ed.online && ed.watching_now && ed.last_lesson_title ? ` • بيتفرج دلوقتي على: ${ed.last_lesson_title}` : ''}
+              </span>
+              <span style={{ fontSize: '0.78rem', color: 'var(--muted)', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                <Clock size={12} />
+                {ed.lessons_opened ? `اتفرج ${formatDuration(ed.total_seconds)} • فتح ${ed.lessons_opened} درس` : 'مافتحش أي درس لسه'}
+              </span>
             </span>
-            {!ed.is_active && <span style={{ color: 'var(--red-text)', fontWeight: 700 }}> — موقوف</span>}
-          </span>
-          <span style={{ display: 'flex', gap: '4px' }}>
-            <button type="button" className="btn btn-outline btn-sm" style={{ padding: '0.3rem 0.5rem' }} disabled={busy} title={ed.is_active ? 'إيقاف' : 'تفعيل'}
-              onClick={() => update(ed, { is_active: !ed.is_active }, ed.is_active ? 'اتوقف الحساب' : 'اتفعّل الحساب')}>
-              {ed.is_active ? <Pause size={14} /> : <Play size={14} />}
-            </button>
-            <button type="button" className="btn btn-outline btn-sm" style={{ padding: '0.3rem 0.5rem' }} disabled={busy} title="تغيير كلمة المرور" onClick={() => resetPassword(ed)}>
-              <KeyRound size={14} />
-            </button>
-            <button type="button" className="btn btn-danger btn-sm" style={{ padding: '0.3rem 0.5rem' }} disabled={busy} title="مسح" onClick={() => remove(ed)}>
-              <Trash2 size={14} />
-            </button>
-          </span>
+            <span style={{ display: 'flex', gap: '4px' }}>
+              <button type="button" className="btn btn-outline btn-sm" style={{ padding: '0.3rem 0.5rem' }} title="شاف إيه" onClick={() => toggleDetail(ed)}>
+                {openId === ed.id ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                <span>شاف إيه</span>
+              </button>
+              <button type="button" className="btn btn-outline btn-sm" style={{ padding: '0.3rem 0.5rem' }} disabled={busy} title={ed.is_active ? 'إيقاف' : 'تفعيل'}
+                onClick={() => update(ed, { is_active: !ed.is_active }, ed.is_active ? 'اتوقف الحساب' : 'اتفعّل الحساب')}>
+                {ed.is_active ? <Pause size={14} /> : <Play size={14} />}
+              </button>
+              <button type="button" className="btn btn-outline btn-sm" style={{ padding: '0.3rem 0.5rem' }} disabled={busy} title="تغيير كلمة المرور" onClick={() => resetPassword(ed)}>
+                <KeyRound size={14} />
+              </button>
+              <button type="button" className="btn btn-danger btn-sm" style={{ padding: '0.3rem 0.5rem' }} disabled={busy} title="مسح" onClick={() => remove(ed)}>
+                <Trash2 size={14} />
+              </button>
+            </span>
+          </div>
+          {openId === ed.id && (
+            <div style={{ overflowX: 'auto', borderTop: '1px solid var(--border-warm)', background: 'var(--surface)' }}>
+              <StudentDetail state={detail} emptyText="المساعد ده مافتحش أي درس لسه." />
+            </div>
+          )}
         </div>
       ))}
 

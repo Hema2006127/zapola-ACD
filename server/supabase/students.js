@@ -161,6 +161,11 @@ export function createStudentQueries({ supabase }) {
     },
 
     // ---- Assistant accounts (role 'editor'): only add content ----
+    // Fails quietly until schema.sql adds users.last_seen_at
+    async touchLastSeen(userId) {
+      await supabase.from('users').update({ last_seen_at: new Date().toISOString() }).eq('id', userId);
+    },
+
     async listEditors() {
       return assertOk(await supabase.from('users').select('*').eq('role', 'editor').order('id', { ascending: false }), 'listEditors')
         .map(withoutSecrets)

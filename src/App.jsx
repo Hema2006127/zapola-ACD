@@ -76,6 +76,21 @@ export default function App() {
     writeCache('courses', crsRes.courses || []);
   };
 
+  // Assistants: tell the server every minute that the site is open (admin sees "online")
+  useEffect(() => {
+    if (user?.role !== 'editor') return undefined;
+    const ping = () => {
+      if (document.visibilityState === 'visible') apiRequest('/api/me/ping', { method: 'POST' }).catch(() => {});
+    };
+    ping();
+    const timer = setInterval(ping, 60_000);
+    document.addEventListener('visibilitychange', ping);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', ping);
+    };
+  }, [user?.id, user?.role]);
+
   useEffect(() => {
     fetchAll();
   }, []);

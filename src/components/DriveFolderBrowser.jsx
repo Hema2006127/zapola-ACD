@@ -1,6 +1,15 @@
 import React, { useEffect, useState } from 'react';
-import { Folder, PlayCircle, FileText, File, ChevronLeft, ArrowRight, Loader2, AlertTriangle } from 'lucide-react';
+import { Folder, PlayCircle, FileText, File, ChevronLeft, ChevronRight, ArrowRight, Loader2, AlertTriangle } from 'lucide-react';
 import { apiRequest } from '../lib/api';
+
+// Shown in this order, each kind under its own heading so students know what they're opening
+const GROUPS = [
+  { type: 'folder', label: 'فولدرات' },
+  { type: 'video', label: 'فيديوهات' },
+  { type: 'pdf', label: 'ملفات PDF' },
+  { type: 'file', label: 'ملفات تانية' },
+];
+const KIND_LABEL = { video: 'فيديو', pdf: 'PDF', file: 'ملف' };
 
 const ICON = {
   folder: <Folder size={38} color="#c4963a" fill="rgba(196,150,58,0.18)" />,
@@ -83,13 +92,33 @@ export default function DriveFolderBrowser({ lessonId, title }) {
   );
 
   if (openFile) {
+    // same order as on screen: videos, then PDFs, then other files
+    const kindOf = (it) => (ICON[it.type] ? it.type : 'file');
+    const files = GROUPS.filter((g) => g.type !== 'folder').flatMap((g) => (items || []).filter((it) => kindOf(it) === g.type));
+    const at = files.findIndex((it) => it.id === openFile.id);
+    const prev = at > 0 ? files[at - 1] : null;
+    const next = at >= 0 && at < files.length - 1 ? files[at + 1] : null;
     return (
       <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
         {crumbs}
-        <div style={{ padding: '8px 14px', background: 'var(--surface)' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', padding: '8px 14px', background: 'var(--surface)' }}>
           <button type="button" className="btn btn-outline btn-sm" onClick={() => setOpenFile(null)}>
             <ArrowRight size={15} />
             <span>رجوع للفولدر</span>
+          </button>
+          <span style={{ flex: 1 }} />
+          {files.length > 1 && (
+            <span style={{ fontSize: '0.8rem', color: 'var(--muted)', fontWeight: 700 }}>
+              {KIND_LABEL[openFile.type] || 'ملف'} • {at + 1} من {files.length} في الفولدر
+            </span>
+          )}
+          <button type="button" className="btn btn-outline btn-sm" disabled={!prev} onClick={() => prev && setOpenFile(prev)} title={prev?.name}>
+            <ChevronRight size={15} />
+            <span>السابق</span>
+          </button>
+          <button type="button" className="btn btn-primary btn-sm" disabled={!next} onClick={() => next && setOpenFile(next)} title={next?.name}>
+            <span>التالي</span>
+            <ChevronLeft size={15} />
           </button>
         </div>
         <div style={{ position: 'relative', flex: 1, background: '#000' }}>
@@ -123,34 +152,47 @@ export default function DriveFolderBrowser({ lessonId, title }) {
         ) : items.length === 0 ? (
           <p style={{ color: 'var(--muted)' }}>الفولدر ده فاضي.</p>
         ) : (
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(130px, 1fr))', gap: '12px' }}>
-            {items.map((it) => (
-              <button
-                key={it.id}
-                type="button"
-                onClick={() => open(it)}
-                title={it.name}
-                className="drive-item"
-                style={{
-                  display: 'flex',
-                  flexDirection: 'column',
-                  alignItems: 'center',
-                  gap: '8px',
-                  padding: '14px 8px',
-                  borderRadius: '14px',
-                  border: '1px solid var(--border-warm)',
-                  background: 'var(--surface-warm)',
-                  cursor: 'pointer',
-                  fontFamily: 'inherit',
-                  color: 'var(--ink)',
-                }}
-              >
-                {ICON[it.type] || ICON.file}
-                <span style={{ fontSize: '0.82rem', fontWeight: 700, textAlign: 'center', wordBreak: 'break-word', lineHeight: 1.35, direction: 'ltr' }}>
-                  {it.name}
-                </span>
-              </button>
-            ))}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
+            {GROUPS.map((g) => {
+              const list = items.filter((it) => (ICON[it.type] ? it.type : 'file') === g.type);
+              if (!list.length) return null;
+              return (
+                <section key={g.type}>
+                  <div style={{ fontSize: '0.82rem', fontWeight: 800, color: 'var(--muted)', marginBottom: '8px' }}>
+                    {g.label} ({list.length})
+                  </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(130px, 1fr))', gap: '12px' }}>
+                    {list.map((it) => (
+                      <button
+                        key={it.id}
+                        type="button"
+                        onClick={() => open(it)}
+                        title={it.name}
+                        className="drive-item"
+                        style={{
+                          display: 'flex',
+                          flexDirection: 'column',
+                          alignItems: 'center',
+                          gap: '8px',
+                          padding: '14px 8px',
+                          borderRadius: '14px',
+                          border: '1px solid var(--border-warm)',
+                          background: 'var(--surface-warm)',
+                          cursor: 'pointer',
+                          fontFamily: 'inherit',
+                          color: 'var(--ink)',
+                        }}
+                      >
+                        {ICON[it.type] || ICON.file}
+                        <span style={{ fontSize: '0.82rem', fontWeight: 700, textAlign: 'center', wordBreak: 'break-word', lineHeight: 1.35, direction: 'ltr' }}>
+                          {it.name}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </section>
+              );
+            })}
           </div>
         )}
       </div>

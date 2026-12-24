@@ -69,6 +69,9 @@ CREATE TABLE IF NOT EXISTS public.course_sections (
 CREATE INDEX IF NOT EXISTS idx_course_sections_course ON public.course_sections(course_id, sort_order);
 ALTER TABLE public.lessons ADD COLUMN IF NOT EXISTS section_id BIGINT REFERENCES public.course_sections(id) ON DELETE SET NULL;
 
+-- ترقية: آخر ظهور (عشان تعرف المساعد متصل دلوقتي ولا لا)
+ALTER TABLE public.users ADD COLUMN IF NOT EXISTS last_seen_at TIMESTAMPTZ;
+
 -- ترقية: فولدر جوه فولدر (parent_id = الفولدر الأب، فاضي = فولدر رئيسي في الكورس)
 ALTER TABLE public.course_sections ADD COLUMN IF NOT EXISTS parent_id BIGINT REFERENCES public.course_sections(id) ON DELETE CASCADE;
 CREATE INDEX IF NOT EXISTS idx_course_sections_parent ON public.course_sections(parent_id);
@@ -227,7 +230,9 @@ CREATE OR REPLACE FUNCTION public.analytics_lessons() RETURNS TABLE (
          COUNT(a.user_id), COALESCE(SUM(a.open_count), 0), COALESCE(SUM(a.seconds_spent), 0), COALESCE(SUM(a.download_count), 0)
   FROM public.lessons l
   JOIN public.courses c ON c.id = l.course_id
-  LEFT JOIN public.lesson_activity a ON a.lesson_id = l.id
+  LEFT JOIN (
+    SELECT la.* FROM public.lesson_activity la JOIN public.users su ON su.id = la.user_id AND su.role = 'student'
+  ) a ON a.lesson_id = l.id
   GROUP BY l.id, c.id
   ORDER BY COUNT(a.user_id) DESC, COALESCE(SUM(a.seconds_spent), 0) DESC, l.id;
 $$;
