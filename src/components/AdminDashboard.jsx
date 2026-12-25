@@ -31,6 +31,9 @@ import {
   ArrowUp,
   ArrowDown,
   Download,
+  Wallet,
+  UserCog,
+  Youtube,
 } from 'lucide-react';
 import Modal from './Modal';
 import AdminAnalytics from './AdminAnalytics';
@@ -39,6 +42,8 @@ import EditorsPanel from './EditorsPanel';
 import LoginLog from './LoginLog';
 import { apiRequest } from '../lib/api';
 import StudentFolderPicker from './StudentFolderPicker';
+import StudentPaymentsEditor from './StudentPaymentsEditor';
+import { formatMoney, paymentSummary, studentCourseIds } from '../lib/payments';
 import { folderPaths } from '../lib/folders';
 import { compressImage } from '../lib/compressImage';
 import { uploadPdfLesson, pdfTitleFromName } from '../lib/uploadPdf';
@@ -63,6 +68,7 @@ function suggestUsername(name, phone) {
 
 export default function AdminDashboard({ courses, publicConfig, onCoursesChanged, onConfigChanged, onPreviewCourse }) {
   const [tab, setTab] = useState('courses');
+  const [addKind, setAddKind] = useState('video'); // which "add content" form is shown: video | drive | pdf
   const [stats, setStats] = useState({ students: 0, courses: 0, lessons: 0, pendingRequests: 0, provider: 'sqlite' });
   const [students, setStudents] = useState([]);
   const [toast, setToast] = useState('');
@@ -95,7 +101,7 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
 
   // Student management state
   const [studentSearch, setStudentSearch] = useState('');
-  const [studentFilter, setStudentFilter] = useState('all'); // all | pending | approved | rejected
+  const [studentFilter, setStudentFilter] = useState('all'); // all | pending | approved | rejected | unpaid
   const [accessRequests, setAccessRequests] = useState([]); // "اطلب من زعبوله" course unlock requests
   const [studentModalOpen, setStudentModalOpen] = useState(false);
   const [editingStudent, setEditingStudent] = useState(null);
@@ -108,6 +114,7 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
     is_active: true,
     course_ids: [],
     section_ids: [],
+    payments: [],
     fromRequestId: null,
   });
   const [allFolders, setAllFolders] = useState([]); // every folder of every course (student folder access)
@@ -434,6 +441,7 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
       is_active: true,
       course_ids: prefill?.course_id ? [Number(prefill.course_id)] : courses[0] ? [courses[0].id] : [],
       section_ids: [],
+      payments: [],
       fromRequestId: prefill?.id || null,
     });
     loadFolders();
@@ -451,6 +459,7 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
       is_active: Boolean(s.is_active),
       course_ids: s.course_ids || [],
       section_ids: s.section_ids || [],
+      payments: (s.payments || []).map((p) => ({ ...p, amount: p.paid ? String(p.amount) : '' })),
       fromRequestId: null,
     });
     loadFolders();
@@ -477,6 +486,8 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
         return f && !fullCourses.has(Number(f.course_id));
       }),
     };
+    const hasCourse = new Set(studentCourseIds(payload, allFolders));
+    payload.payments = (studentForm.payments || []).filter((p) => hasCourse.has(Number(p.course_id)));
     try {
       if (editingStudent) {
         await apiRequest(`/api/admin/students/${editingStudent.id}`, {
@@ -627,8 +638,17 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
   const approvalOf = (s) => s.approval_status || 'approved';
   const pendingCount = students.filter((s) => approvalOf(s) === 'pending').length;
   const approvalRank = { pending: 0, approved: 1, rejected: 2 };
+  const payInfo = new Map(students.map((s) => [s.id, paymentSummary(s, allFolders)]));
+  const totalCollected = [...payInfo.values()].reduce((sum, p) => sum + p.total, 0);
+  const unpaidCount = students.filter((s) => approvalOf(s) === 'approved' && payInfo.get(s.id).unpaidCourseIds.length > 0).length;
   const filteredStudents = students
-    .filter((s) => studentFilter === 'all' || approvalOf(s) === studentFilter)
+    .filter((s) =>
+      studentFilter === 'all'
+        ? true
+        : studentFilter === 'unpaid'
+          ? approvalOf(s) === 'approved' && payInfo.get(s.id).unpaidCourseIds.length > 0
+          : approvalOf(s) === studentFilter
+    )
     .filter(
       (s) =>
         s.full_name.toLowerCase().includes(studentSearch.toLowerCase()) ||
@@ -744,6 +764,7 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
         <KpiCard icon={<Video size={20} />} label="الدروس والملفات" value={stats.lessons} accent="#163f34" />
         <KpiCard icon={<Users size={20} />} label="حسابات الطلاب" value={stats.students} accent="#5c4022" />
         <KpiCard icon={<Inbox size={20} />} label="طلبات بانتظار الموافقة" value={pendingCount + accessRequests.length} accent="#c4963a" />
+        <KpiCard icon={<Wallet size={20} />} label="إجمالي المدفوع" value={formatMoney(totalCollected)} accent="#15803d" />
       </div>
 
       {pendingCount > 0 && (
@@ -811,7 +832,8 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
           label={pendingCount + accessRequests.length > 0 ? `حسابات الطلاب (${pendingCount + accessRequests.length} جديد)` : 'حسابات الطلاب'}
         />
         <TabButton active={tab === 'analytics'} onClick={() => setTab('analytics')} icon={<BarChart3 size={17} />} label="الإحصائيات والمشاهدات" />
-        <TabButton active={tab === 'settings'} onClick={() => setTab('settings')} icon={<Settings size={17} />} label="الإعدادات و Supabase" />
+        <TabButton active={tab === 'editors'} onClick={() => setTab('editors')} icon={<UserCog size={17} />} label="المساعدين" />
+        <TabButton active={tab === 'settings'} onClick={() => setTab('settings')} icon={<Settings size={17} />} label="الإعدادات" />
       </div>
 
       {/* TAB 1: COURSES & LESSONS */}
@@ -879,12 +901,36 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
               </div>
             ) : (
               <>
-                <div
-                  className="classic-card"
-                  style={{ padding: '0.9rem 1.15rem', display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap', borderColor: 'rgba(196,150,58,0.55)' }}
-                >
+                <div className="classic-card" style={{ padding: '1.15rem', display: 'flex', flexDirection: 'column', gap: '0.85rem', borderColor: 'rgba(196,150,58,0.55)' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', flexWrap: 'wrap' }}>
+                    <h3 className="font-classic" style={{ margin: 0, fontSize: '1.2rem', color: 'var(--navy-deep)', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                      <Plus size={18} color="#c4963a" />
+                      إضافة محتوى لـ {courseDetail.title}
+                    </h3>
+                    <div role="tablist" style={{ display: 'inline-flex', gap: '4px', padding: '4px', borderRadius: '12px', background: 'var(--bg-ivory-soft)', flexWrap: 'wrap' }}>
+                      {[
+                        ['video', <Youtube key="i" size={16} />, 'فيديو يوتيوب'],
+                        ['drive', <HardDrive key="i" size={16} />, 'لينك درايف'],
+                        ['pdf', <FileText key="i" size={16} />, 'ملفات PDF'],
+                      ].map(([key, icon, label]) => (
+                        <button
+                          key={key}
+                          type="button"
+                          role="tab"
+                          aria-selected={addKind === key}
+                          onClick={() => setAddKind(key)}
+                          className={addKind === key ? 'btn btn-primary btn-sm' : 'btn btn-sm'}
+                          style={addKind === key ? undefined : { background: 'transparent', color: 'var(--muted)', border: 'none' }}
+                        >
+                          {icon}
+                          <span>{label}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap', padding: '0.7rem 0.85rem', borderRadius: '12px', background: 'var(--gold-tint)' }}>
                   <Folder size={19} color="#9a6e17" />
-                  <span style={{ fontWeight: 800, color: 'var(--navy-deep)' }}>الدروس الجديدة هتتضاف في:</span>
+                  <span style={{ fontWeight: 800, color: 'var(--navy-deep)' }}>هيتضاف في:</span>
                   <select
                     className="input"
                     style={{ width: 'auto', minWidth: '200px', flex: '1 1 200px', maxWidth: '320px', paddingBlock: '0.45rem' }}
@@ -904,9 +950,9 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
                   </button>
                 </div>
 
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '1rem' }}>
                   {/* Add YouTube Video Form */}
-                  <form onSubmit={addVideoLesson} className="classic-card" style={{ padding: '1.15rem', display: 'flex', flexDirection: 'column', gap: '0.7rem' }}>
+                  {addKind === 'video' && (
+                  <form onSubmit={addVideoLesson} style={{ display: 'flex', flexDirection: 'column', gap: '0.7rem' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--navy-deep)', fontWeight: 800 }}>
                       <Video size={18} color="#c4963a" />
                       <span>إضافة فيديو من يوتيوب</span>
@@ -954,9 +1000,11 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
                       <span>إضافة الفيديو للكورس</span>
                     </button>
                   </form>
+                  )}
 
                   {/* Upload Protected PDF Form */}
-                  <form onSubmit={addPdfLesson} className="classic-card" style={{ padding: '1.15rem', display: 'flex', flexDirection: 'column', gap: '0.7rem' }}>
+                  {addKind === 'pdf' && (
+                  <form onSubmit={addPdfLesson} style={{ display: 'flex', flexDirection: 'column', gap: '0.7rem' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--navy-deep)', fontWeight: 800 }}>
                       <Upload size={18} color="#163f34" />
                       <span>رفع ملف PDF محمي</span>
@@ -1007,9 +1055,11 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
                       <span>{pdfForm.files.length > 1 ? `رفع ${pdfForm.files.length} ملفات PDF` : 'رفع وإضافة الـ PDF'}</span>
                     </button>
                   </form>
+                  )}
 
                   {/* Add Google Drive Link Form */}
-                  <form onSubmit={addDriveLesson} className="classic-card" style={{ padding: '1.15rem', display: 'flex', flexDirection: 'column', gap: '0.7rem' }}>
+                  {addKind === 'drive' && (
+                  <form onSubmit={addDriveLesson} style={{ display: 'flex', flexDirection: 'column', gap: '0.7rem' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--navy-deep)', fontWeight: 800 }}>
                       <HardDrive size={18} color="#166534" />
                       <span>إضافة رابط Google Drive</span>
@@ -1048,6 +1098,7 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
                       <span>إضافة رابط درايف للكورس</span>
                     </button>
                   </form>
+                  )}
                 </div>
 
                 {/* Lessons List — grouped by folder */}
@@ -1365,12 +1416,40 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
             </button>
           </div>
 
+          <div
+            style={{
+              display: 'flex',
+              flexWrap: 'wrap',
+              gap: '10px',
+              alignItems: 'center',
+              padding: '0.7rem 0.9rem',
+              borderRadius: '12px',
+              background: 'var(--tint-green)',
+              border: '1px solid var(--tint-green-border)',
+              marginBottom: '0.9rem',
+              fontWeight: 700,
+              fontSize: '0.9rem',
+            }}
+          >
+            <Wallet size={18} color="#16a34a" />
+            <span style={{ color: 'var(--green-text)' }}>إجمالي المدفوع: {formatMoney(totalCollected)}</span>
+            <span style={{ color: 'var(--muted)', fontWeight: 600 }}>•</span>
+            <button
+              type="button"
+              onClick={() => setStudentFilter('unpaid')}
+              style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', fontFamily: 'inherit', fontWeight: 700, fontSize: '0.9rem', color: unpaidCount ? 'var(--red-text)' : 'var(--muted)' }}
+            >
+              {unpaidCount ? `${unpaidCount} طالب لسه مادفعش كورس أو أكتر` : 'كل الطلاب دافعين ✓'}
+            </button>
+          </div>
+
           <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginBottom: '1rem' }}>
             {[
               ['all', `الكل (${students.length})`],
               ['pending', `بانتظار الموافقة (${pendingCount})`],
               ['approved', 'المقبولين'],
               ['rejected', 'المرفوضين'],
+              ['unpaid', `💸 لسه مادفعوش (${unpaidCount})`],
             ].map(([key, label]) => (
               <button
                 key={key}
@@ -1389,6 +1468,11 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(290px, 1fr))', gap: '0.9rem' }}>
               {filteredStudents.map((s) => {
                 const enrolledCourses = courses.filter((c) => s.course_ids.includes(c.id));
+                const pay = payInfo.get(s.id);
+                const paidChip = (cid) => {
+                  const p = pay.byCourse.get(Number(cid));
+                  return p?.paid ? ` • ✓ ${formatMoney(p.amount)}` : ' • لسه مادفعش';
+                };
                 return (
                   <div
                     key={s.id}
@@ -1444,14 +1528,15 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
                               key={c.id}
                               style={{
                                 fontSize: '0.73rem',
-                                background: 'var(--gold-tint)',
-                                color: 'var(--gold-text)',
+                                background: pay.byCourse.get(Number(c.id))?.paid ? 'var(--tint-green)' : 'var(--tint-red)',
+                                color: pay.byCourse.get(Number(c.id))?.paid ? 'var(--green-text)' : 'var(--red-text)',
                                 padding: '2px 8px',
                                 borderRadius: '8px',
                                 fontWeight: 700,
                               }}
                             >
                               {c.title}
+                              {paidChip(c.id)}
                             </span>
                           ))
                         )}
@@ -1465,6 +1550,15 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
                           </span>
                         ))}
                       </div>
+                      {studentCourseIds(s, allFolders).length > 0 && (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '0.5rem', fontSize: '0.84rem', fontWeight: 800 }}>
+                          <Wallet size={15} color="#16a34a" />
+                          <span style={{ color: 'var(--green-text)' }}>الإجمالي: {formatMoney(pay.total)}</span>
+                          {pay.unpaidCourseIds.length > 0 && (
+                            <span style={{ color: 'var(--red-text)', fontWeight: 700 }}>• لسه مادفعش {pay.unpaidCourseIds.length} كورس</span>
+                          )}
+                        </div>
+                      )}
                     </div>
 
                     {approvalOf(s) !== 'approved' && (
@@ -1609,15 +1703,26 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
               <p style={{ margin: '0 0 0.6rem', fontSize: '0.86rem', color: 'var(--muted)' }}>
                 الوضع الحالي: <strong>{stats.provider === 'supabase' ? 'متصل بـ Supabase' : 'SQLite محلي للمعاينة'}</strong>
               </p>
+              {stats.provider === 'supabase' ? (
+                <p style={{ margin: 0, fontSize: '0.83rem', color: 'var(--muted)', lineHeight: 1.75 }}>
+                  بعد أي تحديث جديد للمنصة شغّل ملف <code>supabase/schema.sql</code> تاني في SQL Editor — آمن ومش بيمسح بيانات.
+                </p>
+              ) : (
               <ol style={{ margin: 0, paddingRight: '1.1rem', fontSize: '0.83rem', color: 'var(--muted)', lineHeight: 1.75 }}>
                 <li>أنشئ مشروعاً في Supabase ثم نفّذ ملف <code>supabase/schema.sql</code> في SQL Editor.</li>
                 <li>أضف <code>SUPABASE_URL</code> و <code>SUPABASE_SERVICE_ROLE_KEY</code> في ملف <code>.env</code>.</li>
                 <li>أعد تشغيل السيرفر ليعمل تلقائياً مع قاعدة بيانات وتخزين Supabase المحمي.</li>
               </ol>
+              )}
             </div>
           </div>
-          <EditorsPanel showToast={showToast} />
           <TelegramPanel showToast={showToast} />
+        </div>
+      )}
+
+      {tab === 'editors' && (
+        <div style={{ maxWidth: '900px' }}>
+          <EditorsPanel showToast={showToast} />
         </div>
       )}
 
@@ -1812,6 +1917,13 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
             courseIds={studentForm.course_ids}
             value={studentForm.section_ids}
             onChange={(ids) => setStudentForm((prev) => ({ ...prev, section_ids: ids }))}
+          />
+
+          <StudentPaymentsEditor
+            courses={courses}
+            courseIds={studentCourseIds(studentForm, allFolders)}
+            value={studentForm.payments}
+            onChange={(payments) => setStudentForm((prev) => ({ ...prev, payments }))}
           />
 
           {editingStudent && (

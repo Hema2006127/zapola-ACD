@@ -29,6 +29,14 @@ export function createStudentQueries({ supabase }) {
         'listStudents.users'
       ).map(withoutSecrets);
       const enrs = await fetchAllRows(() => supabase.from('enrollments').select('user_id, course_id').order('user_id').order('course_id'), 'listStudents.enrollments');
+      // Payments per student (empty if schema.sql hasn't been re-run yet)
+      const { data: pays } = await supabase.from('student_payments').select('user_id, course_id, paid, amount');
+      const paysByUser = new Map();
+      for (const p of pays || []) {
+        const uid = Number(p.user_id);
+        if (!paysByUser.has(uid)) paysByUser.set(uid, []);
+        paysByUser.get(uid).push({ course_id: Number(p.course_id), paid: Boolean(p.paid), amount: Number(p.amount) || 0 });
+      }
       // Folders opened per student (empty if schema.sql hasn't been re-run yet)
       const { data: grants } = await supabase.from('section_access').select('user_id, section_id');
       const foldersByUser = new Map();
@@ -50,6 +58,7 @@ export function createStudentQueries({ supabase }) {
         download_status: s.download_status || 'none',
         course_ids: byUser.get(Number(s.id)) || [],
         section_ids: foldersByUser.get(Number(s.id)) || [],
+        payments: paysByUser.get(Number(s.id)) || [],
       }));
     },
 
@@ -161,6 +170,24 @@ export function createStudentQueries({ supabase }) {
     },
 
     // ---- Assistant accounts (role 'editor'): only add content ----
+    // Replace a student's payment records ([{ course_id, paid, amount }])
+    async setStudentPayments(studentId, payments) {
+      const fail = (error, step) => {
+        const err = new Error(`[Supabase setStudentPayments.${step}] ${error.message}`);
+        err.schemaMissing = /student_payments/.test(error.message);
+        return err;
+      };
+      if (payments.length) {
+        const rows = payments.map((p) => ({ user_id: studentId, course_id: p.course_id, paid: p.paid, amount: p.amount, updated_at: new Date().toISOString() }));
+        const { error } = await supabase.from('student_payments').upsert(rows, { onConflict: 'user_id,course_id' });
+        if (error) throw fail(error, 'save');
+      }
+      let removal = supabase.from('student_payments').delete().eq('user_id', studentId);
+      if (payments.length) removal = removal.not('course_id', 'in', `(${payments.map((p) => p.course_id).join(',')})`);
+      const { error } = await removal;
+      if (error) throw fail(error, 'remove');
+    },
+
     // Fails quietly until schema.sql adds users.last_seen_at
     async touchLastSeen(userId) {
       await supabase.from('users').update({ last_seen_at: new Date().toISOString() }).eq('id', userId);

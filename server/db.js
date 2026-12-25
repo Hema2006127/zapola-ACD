@@ -234,6 +234,17 @@ export function initDatabase() {
   addColumnIfMissing('users', 'last_seen_at', 'TEXT');
   // Folder inside a folder
   addColumnIfMissing('course_sections', 'parent_id', 'INTEGER REFERENCES course_sections(id) ON DELETE CASCADE');
+  // Payments: per student per course — paid or not + the amount
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS student_payments (
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      course_id INTEGER NOT NULL,
+      paid INTEGER NOT NULL DEFAULT 0,
+      amount REAL NOT NULL DEFAULT 0,
+      updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+      PRIMARY KEY (user_id, course_id)
+    );
+  `);
   // Specific folders opened for a student (instead of the whole course)
   db.exec(`
     CREATE TABLE IF NOT EXISTS section_access (

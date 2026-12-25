@@ -1072,6 +1072,38 @@ export function createApp(store) {
     return [...new Set(ids.map(Number))].filter((id) => known.has(id));
   }
 
+  // [{ course_id, paid, amount }] from the student form → only existing courses, sane amounts
+  async function cleanPayments(raw) {
+    if (!Array.isArray(raw)) return undefined;
+    const courseIds = await store.filterExistingCourseIds(raw.map((p) => p?.course_id));
+    const seen = new Set();
+    const out = [];
+    for (const p of raw) {
+      const cid = Number(p?.course_id);
+      if (!courseIds.includes(cid) || seen.has(cid)) continue;
+      seen.add(cid);
+      // "١٬٥٠٠ ج" → 1500; negative → 0
+      const digits = String(p?.amount ?? 0).replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660)).replace(/[^\d.-]/g, '');
+      const amount = Math.round(Math.min(10_000_000, Math.max(0, Number(digits) || 0)) * 100) / 100;
+      out.push({ course_id: cid, paid: Boolean(p?.paid), amount: p?.paid ? amount : 0 });
+    }
+    return out;
+  }
+
+  async function saveStudentPayments(studentId, payments) {
+    if (!payments) return;
+    try {
+      await store.setStudentPayments(studentId, payments);
+    } catch (err) {
+      if (err.schemaMissing) {
+        const e = new Error('حفظ المدفوعات محتاج تشغيل ملف supabase/schema.sql في Supabase SQL Editor (باقي البيانات اتحفظت)');
+        e.status = 503;
+        throw e;
+      }
+      throw err;
+    }
+  }
+
   async function saveStudentFolders(studentId, sectionIds) {
     if (!sectionIds) return;
     try {
@@ -1121,7 +1153,9 @@ export function createApp(store) {
       const section_ids = await filterExistingSectionIds(req.body?.section_ids);
       const student = await store.createStudent({ full_name, username, phone, password, notes, course_ids });
       await saveStudentFolders(student.id, section_ids);
-      res.status(201).json({ student: { ...student, section_ids: section_ids || [] } });
+      const payments = await cleanPayments(req.body?.payments);
+      await saveStudentPayments(student.id, payments);
+      res.status(201).json({ student: { ...student, section_ids: section_ids || [], payments: payments || [] } });
     })
   );
 
@@ -1147,6 +1181,7 @@ export function createApp(store) {
         course_ids: Array.isArray(req.body?.course_ids) ? await store.filterExistingCourseIds(req.body.course_ids) : undefined,
       });
       await saveStudentFolders(studentId, await filterExistingSectionIds(req.body?.section_ids));
+      await saveStudentPayments(studentId, await cleanPayments(req.body?.payments));
       res.json({ ok: true });
     })
   );

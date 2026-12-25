@@ -370,6 +370,15 @@ export function createSqliteStore() {
       });
     },
 
+    // Replace a student's payment records ([{ course_id, paid, amount }])
+    async setStudentPayments(studentId, payments) {
+      inTransaction(() => {
+        db.prepare('DELETE FROM student_payments WHERE user_id = ?').run(studentId);
+        const ins = db.prepare("INSERT INTO student_payments (user_id, course_id, paid, amount, updated_at) VALUES (?, ?, ?, ?, datetime('now'))");
+        for (const p of payments) ins.run(studentId, p.course_id, p.paid ? 1 : 0, p.amount);
+      });
+    },
+
     // Every folder of every course (admin: choosing folders for a student)
     async listAllSections() {
       return db.prepare('SELECT id, course_id, title, sort_order, parent_id FROM course_sections ORDER BY course_id, sort_order ASC, id ASC').all();
@@ -425,11 +434,13 @@ export function createSqliteStore() {
         .all();
       const enrStmt = db.prepare('SELECT course_id FROM enrollments WHERE user_id = ?');
       const secStmt = db.prepare('SELECT section_id FROM section_access WHERE user_id = ?');
+      const payStmt = db.prepare('SELECT course_id, paid, amount FROM student_payments WHERE user_id = ?');
       return students.map((s) => ({
         ...s,
         is_active: Boolean(s.is_active),
         course_ids: enrStmt.all(s.id).map((r) => Number(r.course_id)),
         section_ids: secStmt.all(s.id).map((r) => Number(r.section_id)),
+        payments: payStmt.all(s.id).map((r) => ({ course_id: Number(r.course_id), paid: Boolean(r.paid), amount: Number(r.amount) || 0 })),
       }));
     },
 
