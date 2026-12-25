@@ -39,6 +39,7 @@ import Modal from './Modal';
 import AdminAnalytics from './AdminAnalytics';
 import TelegramPanel from './TelegramPanel';
 import EditorsPanel from './EditorsPanel';
+import YoutubeLinksPanel from './YoutubeLinksPanel';
 import LoginLog from './LoginLog';
 import { apiRequest } from '../lib/api';
 import StudentFolderPicker from './StudentFolderPicker';
@@ -1775,6 +1776,7 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
             </div>
           </div>
           <TelegramPanel showToast={showToast} />
+          <YoutubeLinksPanel courses={courses} folders={allFolders} />
         </div>
       )}
 

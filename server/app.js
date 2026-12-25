@@ -1056,6 +1056,25 @@ export function createApp(store) {
     })
   );
 
+  // Every YouTube video of every course (title + link) — the admin copies them per course to share
+  app.get(
+    '/api/admin/youtube-links',
+    requireAdmin,
+    asyncHandler(async (_req, res) => {
+      const lessons = await store.listYoutubeLessons();
+      res.json({
+        lessons: lessons.map((l) => ({
+          id: l.id,
+          course_id: l.course_id,
+          title: l.title,
+          section_id: l.section_id ?? null,
+          sort_order: l.sort_order,
+          url: `https://www.youtube.com/watch?v=${encodeURIComponent(l.youtube_id)}`,
+        })),
+      });
+    })
+  );
+
   // Every folder of every course — used when opening specific folders for a student
   app.get(
     '/api/admin/folders',

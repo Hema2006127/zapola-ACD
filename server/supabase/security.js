@@ -11,6 +11,21 @@ function tableError(context, error) {
 // Login history (who, when, from where, which device) + uncached settings reads for the Telegram bot.
 export function createSecurityQueries({ supabase }) {
   return {
+    async listYoutubeLessons() {
+      return fetchAllRows(
+        () =>
+          supabase
+            .from('lessons')
+            .select('id, course_id, title, youtube_id, section_id, sort_order')
+            .eq('type', 'video')
+            .neq('youtube_id', '')
+            .order('course_id')
+            .order('sort_order')
+            .order('id'),
+        'listYoutubeLessons'
+      );
+    },
+
     async listDriveLessons() {
       return fetchAllRows(
         () => supabase.from('lessons').select('id, course_id, drive_url').eq('type', 'drive').order('id'),

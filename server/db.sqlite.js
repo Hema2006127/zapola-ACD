@@ -45,6 +45,12 @@ export function createSqliteStore() {
       return getSetting(key, fallback);
     },
 
+    async listYoutubeLessons() {
+      return db
+        .prepare("SELECT id, course_id, title, youtube_id, section_id, sort_order FROM lessons WHERE type = 'video' AND youtube_id != '' ORDER BY course_id, sort_order ASC, id ASC")
+        .all();
+    },
+
     async listDriveLessons() {
       return db.prepare("SELECT id, course_id, drive_url FROM lessons WHERE type = 'drive'").all();
     },
