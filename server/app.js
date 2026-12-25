@@ -1186,6 +1186,21 @@ export function createApp(store) {
     })
   );
 
+  // Quick paid / not paid from the student card (payments only — the full list for that student)
+  app.put(
+    '/api/admin/students/:id/payments',
+    requireAdmin,
+    asyncHandler(async (req, res) => {
+      const studentId = Number(req.params.id);
+      const payments = await cleanPayments(req.body?.payments);
+      if (!payments) return res.status(400).json({ error: 'بيانات الدفع ناقصة' });
+      const student = (await store.listStudents()).find((s) => Number(s.id) === studentId);
+      if (!student) return res.status(404).json({ error: 'الطالب مش موجود' });
+      await saveStudentPayments(studentId, payments);
+      res.json({ ok: true, payments });
+    })
+  );
+
   // Course unlock requests ("اطلب تفعيل الكورس")
   app.get(
     '/api/admin/access-requests',

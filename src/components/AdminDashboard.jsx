@@ -101,6 +101,8 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
 
   // Student management state
   const [studentSearch, setStudentSearch] = useState('');
+  const [payEdit, setPayEdit] = useState(null); // quick paid / not paid from the student card: { id, payments }
+  const [payBusy, setPayBusy] = useState(false);
   const [studentFilter, setStudentFilter] = useState('all'); // all | pending | approved | rejected | unpaid
   const [accessRequests, setAccessRequests] = useState([]); // "اطلب من زعبوله" course unlock requests
   const [studentModalOpen, setStudentModalOpen] = useState(false);
@@ -522,6 +524,28 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
       await loadAdminData();
     } catch (err) {
       showToast(err.message);
+    }
+  };
+
+  const openPayEdit = (s) =>
+    setPayEdit({ id: s.id, payments: (s.payments || []).map((p) => ({ course_id: Number(p.course_id), paid: Boolean(p.paid), amount: p.paid ? p.amount : '' })) });
+
+  const savePayEdit = async (s) => {
+    if (!payEdit) return;
+    const hasCourse = new Set(studentCourseIds(s, allFolders));
+    setPayBusy(true);
+    try {
+      await apiRequest(`/api/admin/students/${s.id}/payments`, {
+        method: 'PUT',
+        body: JSON.stringify({ payments: payEdit.payments.filter((p) => hasCourse.has(Number(p.course_id))) }),
+      });
+      setPayEdit(null);
+      await loadAdminData();
+      showToast(`تم حفظ الدفع لـ ${s.full_name} ✅`);
+    } catch (err) {
+      showToast(err.message);
+    } finally {
+      setPayBusy(false);
     }
   };
 
@@ -1524,9 +1548,15 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
                           <span style={{ fontSize: '0.76rem', color: 'var(--amber-text)' }}>غير مشترك في أي كورس</span>
                         ) : (
                           enrolledCourses.map((c) => (
-                            <span
+                            <button
+                              type="button"
                               key={c.id}
+                              onClick={() => openPayEdit(s)}
+                              title="دوس عشان تحدد دفع ولا لا"
                               style={{
+                                border: 'none',
+                                cursor: 'pointer',
+                                fontFamily: 'inherit',
                                 fontSize: '0.73rem',
                                 background: pay.byCourse.get(Number(c.id))?.paid ? 'var(--tint-green)' : 'var(--tint-red)',
                                 color: pay.byCourse.get(Number(c.id))?.paid ? 'var(--green-text)' : 'var(--red-text)',
@@ -1537,7 +1567,7 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
                             >
                               {c.title}
                               {paidChip(c.id)}
-                            </span>
+                            </button>
                           ))
                         )}
                         {studentFolderLabels(s, courses, allFolders).map((label) => (
@@ -1559,6 +1589,34 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
                           )}
                         </div>
                       )}
+                      {studentCourseIds(s, allFolders).length > 0 &&
+                        (payEdit?.id === s.id ? (
+                          <div style={{ marginTop: '0.6rem', padding: '0.7rem', borderRadius: '12px', border: '1px solid var(--tint-green-border)', background: 'var(--bg-ivory)' }}>
+                            <StudentPaymentsEditor
+                              courses={courses}
+                              courseIds={studentCourseIds(s, allFolders)}
+                              value={payEdit.payments}
+                              onChange={(payments) => setPayEdit({ id: s.id, payments })}
+                            />
+                            <div style={{ display: 'flex', gap: '6px', marginTop: '0.6rem' }}>
+                              <button type="button" disabled={payBusy} onClick={() => savePayEdit(s)} className="btn btn-sm" style={{ flex: 1, background: '#16a34a', color: '#fff' }}>
+                                {payBusy ? 'جاري الحفظ…' : 'حفظ الدفع'}
+                              </button>
+                              <button type="button" disabled={payBusy} onClick={() => setPayEdit(null)} className="btn btn-outline btn-sm" style={{ flex: 1 }}>
+                                إلغاء
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => openPayEdit(s)}
+                            className="btn btn-sm"
+                            style={{ width: '100%', marginTop: '0.6rem', background: 'var(--tint-green)', color: 'var(--green-text)', border: '1px solid var(--tint-green-border)', fontWeight: 800 }}
+                          >
+                            <Wallet size={15} /> تحديد الدفع (دفع ولا لا)
+                          </button>
+                        ))}
                     </div>
 
                     {approvalOf(s) !== 'approved' && (
