@@ -79,6 +79,19 @@ export function requireStaff(req, res, next) {
   next();
 }
 
+// Admin, or an assistant the admin allowed to organize content (move / reorder / delete folders and lessons)
+export const canOrganize = (user) => user?.role === 'admin' || (user?.role === 'editor' && Boolean(user?.can_organize));
+
+export function requireOrganizer(req, res, next) {
+  if (!req.user) {
+    return res.status(401).json({ error: 'يجب تسجيل الدخول أولاً' });
+  }
+  if (!canOrganize(req.user)) {
+    return res.status(403).json({ error: 'مش معاك صلاحية تنظيم المحتوى — اطلبها من الأدمن' });
+  }
+  next();
+}
+
 export function requireAdmin(req, res, next) {
   if (!req.user) {
     return res.status(401).json({ error: 'يجب تسجيل الدخول أولاً' });

@@ -45,7 +45,7 @@ import { apiRequest } from '../lib/api';
 import StudentFolderPicker from './StudentFolderPicker';
 import StudentPaymentsEditor from './StudentPaymentsEditor';
 import { formatMoney, paymentSummary, studentCourseIds } from '../lib/payments';
-import { folderPaths } from '../lib/folders';
+import { folderPaths, folderAndInside } from '../lib/folders';
 import { compressImage } from '../lib/compressImage';
 import { uploadPdfLesson, pdfTitleFromName } from '../lib/uploadPdf';
 import { driveContentLabel } from './DriveViewer';
@@ -409,6 +409,13 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
 
   const moveSection = (sec, direction) =>
     runFolderAction(() => apiRequest(`/api/admin/sections/${sec.id}/move`, { method: 'POST', body: JSON.stringify({ direction }) }));
+
+  // Move a folder inside another folder (null = top level of the course)
+  const setSectionParent = (sec, parentId) =>
+    runFolderAction(
+      () => apiRequest(`/api/admin/sections/${sec.id}/parent`, { method: 'PUT', body: JSON.stringify({ parent_id: parentId || null }) }),
+      'تم نقل الفولدر'
+    );
 
   const moveLesson = (lesson, direction) =>
     runFolderAction(() => apiRequest(`/api/admin/lessons/${lesson.id}/move`, { method: 'POST', body: JSON.stringify({ direction }) }));
@@ -1196,6 +1203,28 @@ export default function AdminDashboard({ courses, publicConfig, onCoursesChanged
                               <button type="button" title="تحريك لتحت" style={iconBtn} disabled={group.last} onClick={() => moveSection(group.section, 'down')}>
                                 <ArrowDown size={14} />
                               </button>
+                              {(courseDetail.sections || []).length > 1 && (
+                                <select
+                                  className="input"
+                                  title="نقل الفولدر لـ"
+                                  value=""
+                                  onChange={(e) => e.target.value && setSectionParent(group.section, e.target.value === 'top' ? null : e.target.value)}
+                                  style={{ width: 'auto', maxWidth: '170px', padding: '0.2rem 0.4rem', fontSize: '0.78rem', height: '30px' }}
+                                >
+                                  <option value="">نقل لـ…</option>
+                                  {group.section.parent_id != null && <option value="top">🏠 برا (أول مستوى)</option>}
+                                  {(() => {
+                                    const blocked = folderAndInside(courseDetail.sections, group.section.id);
+                                    return folderPaths(courseDetail.sections)
+                                      .filter((f) => !blocked.has(Number(f.id)) && Number(f.id) !== Number(group.section.parent_id))
+                                      .map((f) => (
+                                        <option key={f.id} value={f.id}>
+                                          📁 جوه {f.path}
+                                        </option>
+                                      ));
+                                  })()}
+                                </select>
+                              )}
                               <button type="button" title="تغيير الاسم" style={iconBtn} onClick={() => renameSection(group.section)}>
                                 <Edit3 size={14} />
                               </button>

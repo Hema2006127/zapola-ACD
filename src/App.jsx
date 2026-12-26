@@ -80,7 +80,13 @@ export default function App() {
   useEffect(() => {
     if (user?.role !== 'editor') return undefined;
     const ping = () => {
-      if (document.visibilityState === 'visible') apiRequest('/api/me/ping', { method: 'POST' }).catch(() => {});
+      if (document.visibilityState !== 'visible') return;
+      apiRequest('/api/me/ping', { method: 'POST' })
+        .then((d) => {
+          // the admin may have given / taken the "organize content" permission meanwhile
+          if (typeof d?.can_organize === 'boolean') setUser((u) => (u && u.can_organize !== d.can_organize ? { ...u, can_organize: d.can_organize } : u));
+        })
+        .catch(() => {});
     };
     ping();
     const timer = setInterval(ping, 60_000);
@@ -402,7 +408,7 @@ export default function App() {
           </Suspense>
         ) : view === 'editor' && user?.role === 'editor' ? (
           <Suspense fallback={<PageLoading />}>
-            <EditorDashboard courses={courses} onCoursesChanged={refreshCourses} onPreviewCourse={openCourse} />
+            <EditorDashboard courses={courses} canOrganize={Boolean(user.can_organize)} onCoursesChanged={refreshCourses} onPreviewCourse={openCourse} />
           </Suspense>
         ) : view === 'course' && activeCourseId ? (
           <Suspense fallback={<PageLoading />}>

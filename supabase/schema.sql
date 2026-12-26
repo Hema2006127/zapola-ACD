@@ -72,6 +72,9 @@ ALTER TABLE public.lessons ADD COLUMN IF NOT EXISTS section_id BIGINT REFERENCES
 -- ترقية: آخر ظهور (عشان تعرف المساعد متصل دلوقتي ولا لا)
 ALTER TABLE public.users ADD COLUMN IF NOT EXISTS last_seen_at TIMESTAMPTZ;
 
+-- ترقية: صلاحية تنظيم المحتوى للمساعد (نقل / ترتيب / مسح الفولدرات والدروس) — الأدمن بيفعّلها لكل مساعد لوحده
+ALTER TABLE public.users ADD COLUMN IF NOT EXISTS can_organize BOOLEAN NOT NULL DEFAULT FALSE;
+
 -- ترقية: فولدر جوه فولدر (parent_id = الفولدر الأب، فاضي = فولدر رئيسي في الكورس)
 ALTER TABLE public.course_sections ADD COLUMN IF NOT EXISTS parent_id BIGINT REFERENCES public.course_sections(id) ON DELETE CASCADE;
 CREATE INDEX IF NOT EXISTS idx_course_sections_parent ON public.course_sections(parent_id);

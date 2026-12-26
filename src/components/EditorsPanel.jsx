@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { UserCog, UserPlus, Trash2, KeyRound, Pause, Play, ChevronDown, ChevronUp, Clock } from 'lucide-react';
+import { UserCog, UserPlus, Trash2, KeyRound, Pause, Play, ChevronDown, ChevronUp, Clock, FolderCog } from 'lucide-react';
 import { apiRequest } from '../lib/api';
 import { StudentDetail, formatDuration, timeAgo } from './AdminAnalytics';
 
@@ -75,6 +75,13 @@ export default function EditorsPanel({ showToast }) {
       msg
     );
 
+  // Permission: move / reorder / rename / delete folders and lessons
+  const toggleOrganize = (ed) =>
+    act(
+      () => apiRequest(`/api/admin/editors/${ed.id}/organize`, { method: 'PUT', body: JSON.stringify({ can_organize: !ed.can_organize }) }),
+      ed.can_organize ? `اتشالت صلاحية التنظيم من ${ed.full_name}` : `${ed.full_name} بقى يقدر ينقل ويرتب ويمسح الفولدرات والدروس ✅`
+    );
+
   const resetPassword = (ed) => {
     const password = window.prompt(`كلمة مرور جديدة لـ ${ed.full_name} (6 أحرف على الأقل)`);
     if (password) update(ed, { password }, 'اتغيرت كلمة المرور — وخرج من كل الأجهزة');
@@ -95,7 +102,8 @@ export default function EditorsPanel({ showToast }) {
         <span>حسابات المساعدين</span>
       </div>
       <p style={{ margin: 0, fontSize: '0.84rem', color: 'var(--muted)', lineHeight: 1.75 }}>
-        المساعد يقدر يفتح كل الكورسات ويضيف فيديوهات ولينكات درايف وملفات PDF وفولدرات بس. مايقدرش يمسح أو يعدّل، ولا يشوف الطلاب أو الإعدادات.
+        المساعد يقدر يفتح كل الكورسات ويضيف فيديوهات ولينكات درايف وملفات PDF وفولدرات. مايشوفش الطلاب أو الإعدادات.
+        ولو فعّلت له <strong>«صلاحية التنظيم»</strong> يقدر كمان ينقل الفولدرات والدروس ويطلّعها لفوق أو ينزّلها لتحت ويغيّر الأسماء ويمسح.
       </p>
 
       {editors.map((ed) => (
@@ -129,6 +137,14 @@ export default function EditorsPanel({ showToast }) {
                 <Clock size={12} />
                 {ed.lessons_opened ? `اتفرج ${formatDuration(ed.total_seconds)} • فتح ${ed.lessons_opened} درس` : 'مافتحش أي درس لسه'}
               </span>
+              <label
+                style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '0.8rem', fontWeight: 700, cursor: busy ? 'default' : 'pointer', color: ed.can_organize ? 'var(--green-text)' : 'var(--muted)' }}
+                title="نقل وترتيب (لفوق / لتحت) وتغيير اسم ومسح الفولدرات والدروس"
+              >
+                <input type="checkbox" checked={Boolean(ed.can_organize)} disabled={busy} onChange={() => toggleOrganize(ed)} />
+                <FolderCog size={14} />
+                صلاحية التنظيم (نقل • ترتيب • مسح)
+              </label>
             </span>
             <span style={{ display: 'flex', gap: '4px' }}>
               <button type="button" className="btn btn-outline btn-sm" style={{ padding: '0.3rem 0.5rem' }} title="شاف إيه" onClick={() => toggleDetail(ed)}>

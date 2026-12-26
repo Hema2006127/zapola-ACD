@@ -232,6 +232,7 @@ export function initDatabase() {
   addColumnIfMissing('lessons', 'section_id', 'INTEGER REFERENCES course_sections(id) ON DELETE SET NULL');
   // Last time the user had the site open (assistants: online / offline)
   addColumnIfMissing('users', 'last_seen_at', 'TEXT');
+  addColumnIfMissing('users', 'can_organize', 'INTEGER NOT NULL DEFAULT 0');
   // Folder inside a folder
   addColumnIfMissing('course_sections', 'parent_id', 'INTEGER REFERENCES course_sections(id) ON DELETE CASCADE');
   // Payments: per student per course — paid or not + the amount

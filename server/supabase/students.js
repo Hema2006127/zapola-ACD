@@ -196,7 +196,17 @@ export function createStudentQueries({ supabase }) {
     async listEditors() {
       return assertOk(await supabase.from('users').select('*').eq('role', 'editor').order('id', { ascending: false }), 'listEditors')
         .map(withoutSecrets)
-        .map((u) => ({ ...u, is_active: Boolean(u.is_active) }));
+        .map((u) => ({ ...u, is_active: Boolean(u.is_active), can_organize: Boolean(u.can_organize) }));
+    },
+
+    async setEditorOrganize(id, allowed) {
+      const { data, error } = await supabase.from('users').update({ can_organize: Boolean(allowed) }).eq('id', id).eq('role', 'editor').select('id');
+      if (error) {
+        const err = new Error(`[Supabase setEditorOrganize] ${error.message}`);
+        err.schemaMissing = /can_organize/.test(error.message);
+        throw err;
+      }
+      return (data || []).length > 0;
     },
 
     async createEditor({ full_name, username, phone, password }) {

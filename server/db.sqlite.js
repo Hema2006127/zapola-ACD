@@ -126,7 +126,7 @@ export function createSqliteStore() {
 
     async findUserById(id) {
       return (
-        db.prepare('SELECT id, full_name, username, phone, role, is_active, approval_status, download_status, session_version, notes, created_at FROM users WHERE id = ?').get(id) ||
+        db.prepare('SELECT id, full_name, username, phone, role, is_active, approval_status, download_status, can_organize, session_version, notes, created_at FROM users WHERE id = ?').get(id) ||
         null
       );
     },
@@ -360,6 +360,11 @@ export function createSqliteStore() {
         .prepare('INSERT INTO course_sections (course_id, title, sort_order, parent_id) VALUES (?, ?, ?, ?)')
         .run(courseId, title, Number(maxOrder) + 1, parentId || null);
       return db.prepare('SELECT * FROM course_sections WHERE id = ?').get(Number(res.lastInsertRowid));
+    },
+
+    // Move a folder inside another folder (parentId null = top level of the course), at the end
+    async setSectionParent(sectionId, parentId, sortOrder) {
+      db.prepare('UPDATE course_sections SET parent_id = ?, sort_order = ? WHERE id = ?').run(parentId ?? null, sortOrder, sectionId);
     },
 
     async renameSection(sectionId, title) {
@@ -605,9 +610,13 @@ export function createSqliteStore() {
 
     async listEditors() {
       return db
-        .prepare("SELECT id, full_name, username, phone, is_active, notes, login_count, last_login_at, last_seen_at, created_at FROM users WHERE role = 'editor' ORDER BY id DESC")
+        .prepare("SELECT id, full_name, username, phone, is_active, can_organize, notes, login_count, last_login_at, last_seen_at, created_at FROM users WHERE role = 'editor' ORDER BY id DESC")
         .all()
-        .map((u) => ({ ...u, is_active: Boolean(u.is_active) }));
+        .map((u) => ({ ...u, is_active: Boolean(u.is_active), can_organize: Boolean(u.can_organize) }));
+    },
+
+    async setEditorOrganize(id, allowed) {
+      return db.prepare("UPDATE users SET can_organize = ? WHERE id = ? AND role = 'editor'").run(allowed ? 1 : 0, id).changes > 0;
     },
 
     async createEditor({ full_name, username, phone, password }) {

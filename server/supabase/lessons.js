@@ -105,6 +105,14 @@ export function createLessonQueries({ supabase, storage }) {
       return data;
     },
 
+    // Move a folder inside another folder (parentId null = top level of the course), at the end
+    async setSectionParent(sectionId, parentId, sortOrder) {
+      assertOk(
+        await supabase.from('course_sections').update({ parent_id: parentId ?? null, sort_order: sortOrder }).eq('id', sectionId),
+        'setSectionParent'
+      );
+    },
+
     async renameSection(sectionId, title) {
       assertOk(await supabase.from('course_sections').update({ title }).eq('id', sectionId), 'renameSection');
     },

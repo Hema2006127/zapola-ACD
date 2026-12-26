@@ -8,7 +8,7 @@ import express from 'express';
 import cookieParser from 'cookie-parser';
 import bcrypt from 'bcryptjs';
 import multer from 'multer';
-import { AUTH_COOKIE_NAME, attachUser, authCookieOptions, isStaff, requireAdmin, requireAuth, requireStaff, signAuthToken } from './auth.js';
+import { AUTH_COOKIE_NAME, attachUser, authCookieOptions, canOrganize, isStaff, requireAdmin, requireAuth, requireOrganizer, requireStaff, signAuthToken } from './auth.js';
 import { driveFileDownloadUrl, extractYouTubeId, normalizeDownloadUrl, parseGoogleDriveUrl, sanitizeText } from './utils.js';
 import { getYouTubeStoryboard } from './youtubeStoryboard.js';
 import {
@@ -340,6 +340,7 @@ export function createApp(store) {
           phone: user.phone,
           role: user.role,
           download_status: user.download_status || 'none',
+          can_organize: canOrganize(user),
         },
       });
     })
@@ -365,6 +366,7 @@ export function createApp(store) {
         phone: req.user.phone,
         role: req.user.role,
         download_status: req.user.download_status || 'none',
+        can_organize: canOrganize(req.user),
       },
     });
   });
@@ -959,7 +961,7 @@ export function createApp(store) {
 
   app.put(
     '/api/admin/sections/:id',
-    requireAdmin,
+    requireOrganizer,
     asyncHandler(async (req, res) => {
       const title = sanitizeText(req.body?.title, 120);
       if (!title) return res.status(400).json({ error: 'اسم الفولدر مطلوب' });
@@ -971,7 +973,7 @@ export function createApp(store) {
 
   app.delete(
     '/api/admin/sections/:id',
-    requireAdmin,
+    requireOrganizer,
     asyncHandler(async (req, res) => {
       if (!(await store.getSection(Number(req.params.id)))) return res.status(404).json({ error: 'الفولدر غير موجود' });
       await store.deleteSection(Number(req.params.id));
@@ -982,7 +984,7 @@ export function createApp(store) {
   // Move a folder up / down
   app.post(
     '/api/admin/sections/:id/move',
-    requireAdmin,
+    requireOrganizer,
     asyncHandler(async (req, res) => {
       const section = await store.getSection(Number(req.params.id));
       if (!section) return res.status(404).json({ error: 'الفولدر غير موجود' });
@@ -995,10 +997,44 @@ export function createApp(store) {
     })
   );
 
+  // Move a folder inside another folder of the same course (parent_id: null → top level); it goes to the end there
+  app.put(
+    '/api/admin/sections/:id/parent',
+    requireOrganizer,
+    asyncHandler(async (req, res) => {
+      const section = await store.getSection(Number(req.params.id));
+      if (!section) return res.status(404).json({ error: 'الفولدر غير موجود' });
+      const courseId = Number(section.course_id);
+      const parentId = await resolveSectionId(courseId, req.body?.parent_id);
+      if (parentId === false) return res.status(400).json({ error: 'الفولدر اللي هتنقل له مش موجود في نفس الكورس' });
+      const course = await store.getCourseDetail(courseId, req.user);
+      const sections = course.sections || [];
+      // can't go inside itself or one of its own sub-folders
+      if (parentId != null) {
+        const inside = new Set([Number(section.id)]);
+        let grew = true;
+        while (grew) {
+          grew = false;
+          for (const s of sections) {
+            if (s.parent_id != null && inside.has(Number(s.parent_id)) && !inside.has(Number(s.id))) {
+              inside.add(Number(s.id));
+              grew = true;
+            }
+          }
+        }
+        if (inside.has(Number(parentId))) return res.status(400).json({ error: 'مينفعش تنقل الفولدر جوه نفسه أو جوه فولدر من اللي جواه' });
+      }
+      const siblings = sections.filter((s) => (s.parent_id == null ? null : Number(s.parent_id)) === (parentId ?? null) && Number(s.id) !== Number(section.id));
+      const maxOrder = Math.max(0, ...siblings.map((s) => Number(s.sort_order) || 0));
+      await store.setSectionParent(Number(section.id), parentId ?? null, maxOrder + 1);
+      res.json({ ok: true });
+    })
+  );
+
   // Put a lesson in a folder (section_id: null → "بدون فولدر"); it goes to the end of that folder
   app.put(
     '/api/admin/lessons/:id/section',
-    requireAdmin,
+    requireOrganizer,
     asyncHandler(async (req, res) => {
       const { lesson } = await store.getLessonWithAccess(Number(req.params.id), req.user);
       if (!lesson) return res.status(404).json({ error: 'الدرس غير موجود' });
@@ -1014,7 +1050,7 @@ export function createApp(store) {
   // Move a lesson up / down inside its folder
   app.post(
     '/api/admin/lessons/:id/move',
-    requireAdmin,
+    requireOrganizer,
     asyncHandler(async (req, res) => {
       const { lesson } = await store.getLessonWithAccess(Number(req.params.id), req.user);
       if (!lesson) return res.status(404).json({ error: 'الدرس غير موجود' });
@@ -1033,7 +1069,7 @@ export function createApp(store) {
 
   app.delete(
     '/api/admin/lessons/:id',
-    requireAdmin,
+    requireOrganizer,
     asyncHandler(async (req, res) => {
       await store.deleteLesson(Number(req.params.id));
       res.json({ ok: true });
@@ -1052,7 +1088,7 @@ export function createApp(store) {
         lastSeenWrites.set(req.user.id, now);
         await store.touchLastSeen(req.user.id).catch(() => {});
       }
-      res.json({ ok: true });
+      res.json({ ok: true, can_organize: canOrganize(req.user) });
     })
   );
 
@@ -1436,6 +1472,24 @@ export function createApp(store) {
       });
       if (!ok) return res.status(404).json({ error: 'الحساب غير موجود' });
       res.json({ ok: true });
+    })
+  );
+
+  // Allow / stop an assistant organizing content (move / reorder / delete folders and lessons)
+  app.put(
+    '/api/admin/editors/:id/organize',
+    requireAdmin,
+    asyncHandler(async (req, res) => {
+      try {
+        const ok = await store.setEditorOrganize(Number(req.params.id), req.body?.can_organize === true);
+        if (!ok) return res.status(404).json({ error: 'الحساب غير موجود' });
+        res.json({ ok: true });
+      } catch (err) {
+        if (err.schemaMissing) {
+          return res.status(503).json({ error: 'صلاحية التنظيم محتاجة تشغيل ملف supabase/schema.sql في Supabase SQL Editor' });
+        }
+        throw err;
+      }
     })
   );
 
