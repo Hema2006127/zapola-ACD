@@ -8,7 +8,9 @@
     "node": ">=22.5"
   },
   "scripts": {
+    "predev": "node scripts/copy-pdfjs-assets.mjs",
     "dev": "concurrently -n API,WEB -c cyan,gold \"node server/index.js\" \"vite\"",
+    "prebuild": "node scripts/copy-pdfjs-assets.mjs",
     "build": "vite build",
     "start": "node server/index.js --prod",
     "reset-admin": "node server/scripts/reset-admin-password.js"

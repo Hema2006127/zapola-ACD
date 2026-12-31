@@ -55,8 +55,18 @@ export default function ProtectedPdfViewer({ lessonId, title }) {
 
       try {
         const buf = await fetchPdfBytes(lessonId);
-        // isEvalSupported: false → a malicious PDF can't run code through font tricks
-        loadedDoc = await pdfjsLib.getDocument({ data: new Uint8Array(buf), isEvalSupported: false }).promise;
+        loadedDoc = await pdfjsLib.getDocument({
+          data: new Uint8Array(buf),
+          // a malicious PDF can't run code through font tricks
+          isEvalSupported: false,
+          // pdf.js draws the letters itself instead of handing the font to the browser: some PDFs (Word exports
+          // with broken TrueType hinting) have fonts Chrome / Edge reject, which garbles the text and spacing
+          disableFontFace: true,
+          // fonts the PDF doesn't embed (Arial, Times…) and CID text — copied to /pdfjs by scripts/copy-pdfjs-assets.mjs
+          standardFontDataUrl: '/pdfjs/standard_fonts/',
+          cMapUrl: '/pdfjs/cmaps/',
+          cMapPacked: true,
+        }).promise;
         if (cancelled) {
           loadedDoc.destroy();
           return;
