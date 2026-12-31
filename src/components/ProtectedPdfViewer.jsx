@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import * as pdfjsLib from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
-import { ChevronRight, ChevronLeft, ZoomIn, ZoomOut, Loader2, FileText, Download, Maximize2 } from 'lucide-react';
+import { ChevronRight, ChevronLeft, ZoomIn, ZoomOut, Loader2, FileText, Download, Maximize2, Minimize2 } from 'lucide-react';
 import { useLessonTracker } from '../lib/useLessonTracker';
 import { apiRequest } from '../lib/api';
 
@@ -30,6 +30,11 @@ async function fetchPdfBytes(lessonId) {
 export default function ProtectedPdfViewer({ lessonId, title }) {
   const canvasRef = useRef(null);
   const viewportRef = useRef(null);
+  const rootRef = useRef(null);
+  // Full screen: the browser's real full screen when it allows it, otherwise (iPhone) the viewer covers the page
+  const [nativeFs, setNativeFs] = useState(false);
+  const [pseudoFs, setPseudoFs] = useState(false);
+  const fullscreen = nativeFs || pseudoFs;
   const tracker = useLessonTracker(lessonId);
 
   const [pdfDoc, setPdfDoc] = useState(null);
@@ -184,10 +189,68 @@ export default function ProtectedPdfViewer({ lessonId, title }) {
     }
   };
 
+  useEffect(() => {
+    const onChange = () => setNativeFs(Boolean(document.fullscreenElement || document.webkitFullscreenElement) && (document.fullscreenElement || document.webkitFullscreenElement) === rootRef.current);
+    document.addEventListener('fullscreenchange', onChange);
+    document.addEventListener('webkitfullscreenchange', onChange);
+    return () => {
+      document.removeEventListener('fullscreenchange', onChange);
+      document.removeEventListener('webkitfullscreenchange', onChange);
+    };
+  }, []);
+
+  const toggleFullscreen = async () => {
+    if (fullscreen) {
+      if (nativeFs) await (document.exitFullscreen?.() || document.webkitExitFullscreen?.());
+      setPseudoFs(false);
+      return;
+    }
+    const el = rootRef.current;
+    try {
+      if (el?.requestFullscreen) await el.requestFullscreen();
+      else if (el?.webkitRequestFullscreen) el.webkitRequestFullscreen();
+      else setPseudoFs(true);
+    } catch {
+      setPseudoFs(true);
+    }
+  };
+
+  // In full screen: ← / → turn pages, Esc closes the fallback full screen
+  useEffect(() => {
+    if (!fullscreen) return undefined;
+    const onKey = (e) => {
+      if (e.key === 'Escape') setPseudoFs(false);
+      else if (e.key === 'ArrowLeft') setPageNum((p) => Math.min(numPages || 1, p + 1));
+      else if (e.key === 'ArrowRight') setPageNum((p) => Math.max(1, p - 1));
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [fullscreen, numPages]);
+
+  // the fallback full screen shouldn't let the page behind it scroll
+  useEffect(() => {
+    if (!pseudoFs) return undefined;
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prev;
+    };
+  }, [pseudoFs]);
+
   const changeZoom = (delta) => setZoom((z) => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Number((z + delta).toFixed(2)))));
 
   return (
-    <div className="classic-card" style={{ overflow: 'hidden', border: '1px solid rgba(196, 150, 58, 0.35)', background: 'var(--reader-bg)' }}>
+    <div
+      ref={rootRef}
+      className="classic-card"
+      style={{
+        overflow: 'hidden',
+        border: '1px solid rgba(196, 150, 58, 0.35)',
+        background: 'var(--reader-bg)',
+        ...(fullscreen ? { display: 'flex', flexDirection: 'column', borderRadius: 0 } : {}),
+        ...(pseudoFs ? { position: 'fixed', inset: 0, zIndex: 3000, height: '100dvh' } : {}),
+      }}
+    >
       {/* Toolbar */}
       <div
         style={{
@@ -228,12 +291,24 @@ export default function ProtectedPdfViewer({ lessonId, title }) {
           <button type="button" onClick={() => changeZoom(-0.25)} style={pdfToolBtn} title="تصغير">
             <ZoomOut size={16} />
           </button>
-          <span style={{ fontSize: '0.78rem', minWidth: '42px', textAlign: 'center', color: '#e7cf96' }}>{Math.round(zoom * 100)}%</span>
+          <button
+            type="button"
+            onClick={() => setZoom(1)}
+            title="رجّع الحجم لعرض الصفحة"
+            style={{ ...pdfToolBtn, background: 'transparent', fontSize: '0.78rem', minWidth: '42px', color: '#e7cf96', fontFamily: 'inherit' }}
+          >
+            {Math.round(zoom * 100)}%
+          </button>
           <button type="button" onClick={() => changeZoom(0.25)} style={pdfToolBtn} title="تكبير">
             <ZoomIn size={16} />
           </button>
-          <button type="button" onClick={() => setZoom(1)} style={pdfToolBtn} title="ملاءمة العرض">
-            <Maximize2 size={15} />
+          <button
+            type="button"
+            onClick={toggleFullscreen}
+            style={{ ...pdfToolBtn, ...(fullscreen ? { background: '#c4963a' } : {}) }}
+            title={fullscreen ? 'خروج من ملء الشاشة' : 'ملء الشاشة'}
+          >
+            {fullscreen ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
           </button>
 
           <span style={{ width: '1px', height: '18px', background: 'rgba(255,255,255,0.2)', marginInline: '4px' }} />
@@ -257,7 +332,8 @@ export default function ProtectedPdfViewer({ lessonId, title }) {
         style={{
           position: 'relative',
           minHeight: '420px',
-          maxHeight: '80vh',
+          maxHeight: fullscreen ? 'none' : '80vh',
+          flex: fullscreen ? 1 : undefined,
           overflow: 'auto',
           display: 'flex',
           justifyContent: zoom > 1 ? 'flex-start' : 'center',

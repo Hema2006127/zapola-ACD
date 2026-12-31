@@ -44,23 +44,48 @@ export const DEFAULT_DRIVE_LABELS = [
 export default function DriveViewer({ lessonId, title, embedUrl }) {
   const tracker = useLessonTracker(lessonId);
   const [loaded, setLoaded] = useState(false);
-  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [nativeFs, setNativeFs] = useState(false);
+  const [pseudoFs, setPseudoFs] = useState(false); // iPhone: no element full screen → cover the page instead
+  const isFullscreen = nativeFs || pseudoFs;
   const boxRef = useRef(null);
   const kind = driveKind(embedUrl);
 
   useEffect(() => {
-    const onFs = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    const onFs = () => setNativeFs(Boolean(document.fullscreenElement || document.webkitFullscreenElement));
     document.addEventListener("fullscreenchange", onFs);
-    return () => document.removeEventListener("fullscreenchange", onFs);
+    document.addEventListener("webkitfullscreenchange", onFs);
+    return () => {
+      document.removeEventListener("fullscreenchange", onFs);
+      document.removeEventListener("webkitfullscreenchange", onFs);
+    };
   }, []);
+
+  useEffect(() => {
+    if (!pseudoFs) return undefined;
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const onKey = (e) => e.key === "Escape" && setPseudoFs(false);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.body.style.overflow = prev;
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [pseudoFs]);
 
   // Full screen inside the platform (instead of opening Google Drive in a new tab)
   const toggleFullscreen = async () => {
+    if (isFullscreen) {
+      if (nativeFs) await (document.exitFullscreen?.() || document.webkitExitFullscreen?.());
+      setPseudoFs(false);
+      return;
+    }
+    const el = boxRef.current;
     try {
-      if (document.fullscreenElement) await document.exitFullscreen();
-      else await boxRef.current?.requestFullscreen?.();
+      if (el?.requestFullscreen) await el.requestFullscreen();
+      else if (el?.webkitRequestFullscreen) el.webkitRequestFullscreen();
+      else setPseudoFs(true);
     } catch {
-      // not supported (old iOS) — nothing to do
+      setPseudoFs(true);
     }
   };
 
@@ -85,6 +110,7 @@ export default function DriveViewer({ lessonId, title, embedUrl }) {
         background: "var(--reader-bg)",
         display: "flex",
         flexDirection: "column",
+        ...(pseudoFs ? { position: "fixed", inset: 0, zIndex: 3000, height: "100dvh", borderRadius: 0 } : {}),
       }}
     >
       <div
